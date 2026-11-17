@@ -163,7 +163,7 @@ class AuthViewModel(private val repository: AuthRepository) : ViewModel() {
         if (datos.nombres.trim().length < 2) errores["nombres"] = "Ingresa tu nombre o nombres."
         if (datos.apellidoPaterno.isBlank()) errores["apellidoPaterno"] = "El apellido paterno es obligatorio."
         if (datos.apellidoMaterno.isBlank()) errores["apellidoMaterno"] = "El apellido materno es obligatorio."
-        if (!ValidacionRut.valido(datos.rut)) errores["rut"] = "El RUT y su dígito verificador no coinciden."
+        if (!ValidacionRut.valido(datos.rut)) errores["rut"] = "Revisa el formato y el dígito verificador del RUT."
         if (!Patterns.EMAIL_ADDRESS.matcher(datos.correo.trim()).matches())
             errores["correo"] = "Ingresa un correo electrónico válido."
         if (!Regex("\\+569[0-9]{8}").matches(datos.celular))
