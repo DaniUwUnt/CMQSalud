@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -27,6 +28,10 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.navArgument
 import cl.duoc.cmqsalud.data.RolDemo
+import cl.duoc.cmqsalud.data.UsuarioDemo
+import cl.duoc.cmqsalud.data.AlcanceDocumental
+import cl.duoc.cmqsalud.ui.screens.RegistroUsuarioScreen
+import cl.duoc.cmqsalud.ui.screens.SeguimientoScreen
 import cl.duoc.cmqsalud.ui.screens.AdministracionScreen
 import cl.duoc.cmqsalud.ui.screens.AuditoriaScreen
 import cl.duoc.cmqsalud.ui.screens.DetalleDocumentoScreen
@@ -42,27 +47,31 @@ object Routes {
     const val DOCUMENTOS = "documentos"
     const val REGISTRO = "registro"
     const val DETALLE = "detalle/{id}"
-    const val EDITAR = "editar/{id}"
+    const val EDITAR = "editar/{id}?reenvio={reenvio}"
     const val ADMINISTRACION = "administracion"
     const val AUDITORIA = "auditoria"
     const val PERFIL = "perfil"
+    const val CREAR_CUENTA = "crear_cuenta"
+    const val SEGUIMIENTO = "seguimiento"
+    const val PAPELERA = "papelera"
 
     fun detalle(id: Int) = "detalle/$id"
-    fun editar(id: Int) = "editar/$id"
+    fun editar(id: Int, reenvio: Long?) = "editar/$id?reenvio=${reenvio ?: -1L}"
 }
 
 @Composable
 fun AppNavigation(
     navController: NavHostController,
     viewModel: DocumentoViewModel,
-    nombreUsuario: String,
-    rolUsuario: RolDemo,
+    usuario: UsuarioDemo,
     authViewModel: AuthViewModel,
     onCerrarSesion: () -> Unit
 ) {
     var confirmarSalida by remember { mutableStateOf(false) }
     val entrada by navController.currentBackStackEntryAsState()
     val rutaActual = entrada?.destination?.route
+    val rolUsuario = usuario.rol
+    val cargaPermitida = AlcanceDocumental.tiposDeCarga(usuario).isNotEmpty()
     val rutasPrincipales = setOf(Routes.HOME, Routes.DOCUMENTOS, Routes.REGISTRO, Routes.PERFIL)
 
     fun irPestana(destino: String) {
@@ -94,12 +103,14 @@ fun AppNavigation(
         bottomBar = {
             if (rutaActual in rutasPrincipales) {
                 NavigationBar {
-                    val tabs = listOf(
-                        Triple(Routes.HOME, "Inicio", Icons.Outlined.Home),
-                        Triple(Routes.DOCUMENTOS, "Documentos", Icons.Outlined.Description),
-                        Triple(Routes.REGISTRO, "Nuevo", Icons.Outlined.AddCircleOutline),
-                        Triple(Routes.PERFIL, "Mi perfil", Icons.Outlined.PersonOutline)
-                    )
+                    val tabs = buildList {
+                        add(Triple(Routes.HOME, "Inicio", Icons.Outlined.Home))
+                        if (rolUsuario != RolDemo.ADMINISTRADOR)
+                            add(Triple(Routes.DOCUMENTOS, "Documentos", Icons.Outlined.Description))
+                        if (cargaPermitida)
+                            add(Triple(Routes.REGISTRO, "Nuevo", Icons.Outlined.AddCircleOutline))
+                        add(Triple(Routes.PERFIL, "Mi perfil", Icons.Outlined.PersonOutline))
+                    }
                     tabs.forEach { (ruta, etiqueta, icono) ->
                         NavigationBarItem(
                             selected = rutaActual == ruta,
@@ -118,31 +129,52 @@ fun AppNavigation(
             modifier = Modifier.padding(innerPadding)
         ) {
             composable(Routes.HOME) {
+                val leidos by authViewModel.lecturaAvisos.collectAsStateWithLifecycle(initialValue = 0L)
+                val datos by authViewModel.solicitudesDatos.collectAsStateWithLifecycle(initialValue = emptyList())
+                val seguimiento by viewModel.seguimiento.collectAsStateWithLifecycle(initialValue = emptyList())
+                val iniciales by viewModel.resultadosIniciales.collectAsStateWithLifecycle(initialValue = emptyList())
+                val nuevos = datos.count { it.titularId == usuario.id && it.fechaRevision > leidos } +
+                    seguimiento.count { it.cambio.solicitanteId == usuario.id && (it.cambio.fechaRevision ?: 0L) > leidos } +
+                    iniciales.count { (it.fechaRevision ?: 0L) > leidos }
                 HomeScreen(
                     viewModel = viewModel,
-                    nombreUsuario = nombreUsuario,
-                    esAdministrador = rolUsuario == RolDemo.ADMINISTRADOR,
+                    nombreUsuario = usuario.nombre,
+                    rol = rolUsuario,
                     onCerrarSesion = { confirmarSalida = true },
                     onAbrirDocumentos = { irPestana(Routes.DOCUMENTOS) },
+                    onAbrirSolicitudes = { navController.navigate(Routes.SEGUIMIENTO) },
+                    avisosNuevos = nuevos,
+                    onAbrirPapelera = if (rolUsuario == RolDemo.RECURSOS_HUMANOS) {
+                        { navController.navigate(Routes.PAPELERA) }
+                    } else null,
                     onAbrirAdmin = if (rolUsuario == RolDemo.ADMINISTRADOR) {
                         { navController.navigate(Routes.ADMINISTRACION) }
                     } else null,
                     onVerDetalle = { id -> navController.navigate(Routes.detalle(id)) }
                 )
             }
-            composable(Routes.DOCUMENTOS) {
+            if (rolUsuario != RolDemo.ADMINISTRADOR) composable(Routes.DOCUMENTOS) {
                 DocumentosScreen(
                     viewModel = viewModel,
-                    onNuevoDocumento = { irPestana(Routes.REGISTRO) },
+                    onNuevoDocumento = if (cargaPermitida) ({ irPestana(Routes.REGISTRO) }) else null,
                     onCerrarSesion = { confirmarSalida = true },
                     onVerDetalle = { id -> navController.navigate(Routes.detalle(id)) }
                 )
             }
             composable(Routes.PERFIL) {
                 PerfilScreen(viewModel = authViewModel, onVolver = { irPestana(Routes.HOME) },
-                    onCerrarSesion = { confirmarSalida = true })
+                    onCerrarSesion = { confirmarSalida = true },
+                    onSeguimiento = { navController.navigate(Routes.SEGUIMIENTO) })
             }
-            composable(Routes.REGISTRO) {
+            composable(Routes.SEGUIMIENTO) {
+                SeguimientoScreen(usuario, authViewModel, viewModel,
+                    onDocumento = { navController.navigate(Routes.detalle(it)) },
+                    onVolver = { navController.popBackStack() })
+            }
+            if (rolUsuario == RolDemo.RECURSOS_HUMANOS) composable(Routes.PAPELERA) {
+                AuditoriaScreen(viewModel, onVolver = { navController.popBackStack() }, mostrarPapelera = true)
+            }
+            if (cargaPermitida) composable(Routes.REGISTRO) {
                 RegistroDocumentoScreen(viewModel = viewModel,
                     onVolver = { irPestana(Routes.DOCUMENTOS) })
             }
@@ -151,8 +183,12 @@ fun AppNavigation(
                     AdministracionScreen(
                         viewModel = authViewModel,
                         onVolver = { navController.popBackStack() },
-                        onAbrirAuditoria = { navController.navigate(Routes.AUDITORIA) }
+                        onAbrirAuditoria = { navController.navigate(Routes.AUDITORIA) },
+                        onCrearCuenta = { authViewModel.limpiarErrores(); navController.navigate(Routes.CREAR_CUENTA) }
                     )
+                }
+                composable(Routes.CREAR_CUENTA) {
+                    RegistroUsuarioScreen(authViewModel, configurar = false, onVolver = { navController.popBackStack() })
                 }
                 composable(Routes.AUDITORIA) {
                     AuditoriaScreen(viewModel = viewModel, onVolver = { navController.popBackStack() })
@@ -167,18 +203,20 @@ fun AppNavigation(
                     id = id,
                     viewModel = viewModel,
                     onVolver = { navController.popBackStack() },
-                    onEditar = { navController.navigate(Routes.editar(id)) },
-                    esAdministrador = rolUsuario == RolDemo.ADMINISTRADOR
+                    onEditar = { reenvio -> navController.navigate(Routes.editar(id, reenvio)) },
+                    usuarioId = usuario.id
                 )
             }
             composable(
                 route = Routes.EDITAR,
-                arguments = listOf(navArgument("id") { type = NavType.IntType })
+                arguments = listOf(navArgument("id") { type = NavType.IntType },
+                    navArgument("reenvio") { type = NavType.LongType; defaultValue = -1L })
             ) { item ->
                 val id = item.arguments?.getInt("id") ?: return@composable
                 RegistroDocumentoScreen(
                     viewModel = viewModel,
                     documentoId = id,
+                    reenvioId = item.arguments?.getLong("reenvio")?.takeIf { it > 0L },
                     onVolver = { navController.popBackStack() }
                 )
             }

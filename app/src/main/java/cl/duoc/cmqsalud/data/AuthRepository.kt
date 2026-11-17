@@ -1,6 +1,12 @@
 package cl.duoc.cmqsalud.data
 
 import android.content.Context
+import android.util.Patterns
+import cl.duoc.cmqsalud.model.ValidacionRut
+import cl.duoc.cmqsalud.model.ReglasRevision
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -11,14 +17,30 @@ import cl.duoc.cmqsalud.model.NumeroTelefonoRegistro
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
-enum class RolDemo { ADMINISTRADOR, FUNCIONARIO }
+enum class RolDemo(val etiqueta: String) {
+    ADMINISTRADOR("Administrador del sistema"),
+    FUNCIONARIO("Funcionario"),
+    JEFATURA("Jefatura"),
+    ADMINISTRATIVO("Administrativo"),
+    RECURSOS_HUMANOS("Recursos Humanos")
+}
 
-data class UsuarioDemo(val nombre: String, val correo: String, val rol: RolDemo)
+enum class ContratoDemo(val etiqueta: String) {
+    PLAZO_FIJO("Plazo fijo"),
+    INDEFINIDO("Indefinido")
+}
+
+data class UsuarioDemo(
+    val nombre: String, val correo: String, val rol: RolDemo,
+    val id: String, val unidad: String, val accesoSensible: Boolean
+)
 
 data class DatosRegistroUsuario(
     val nombres: String, val apellidoPaterno: String, val apellidoMaterno: String,
     val rut: String, val correo: String, val celular: String, val fijo: String,
-    val region: String, val comuna: String
+    val region: String, val comuna: String,
+    val rol: RolDemo = RolDemo.FUNCIONARIO, val unidad: String = "",
+    val contrato: ContratoDemo = ContratoDemo.INDEFINIDO, val accesoSensible: Boolean = false
 )
 
 
@@ -29,9 +51,19 @@ data class PerfilUsuarioDemo(
 )
 data class CuentaAdministrable(
     val nombre: String, val correo: String, val rol: RolDemo, val habilitada: Boolean,
-    val rut: String = "", val celular: String = ""
+    val rut: String = "", val celular: String = "",
+    val unidad: String = "", val contrato: ContratoDemo = ContratoDemo.INDEFINIDO,
+    val accesoSensible: Boolean = false
 )
 data class EventoAdmin(val fecha: Long, val descripcion: String)
+
+data class SolicitudDatosPersonales(
+    val id: String, val titular: String, val titularId: String,
+    val nombreAnterior: String, val rutAnterior: String,
+    val nombreSolicitado: String, val rutSolicitado: String,
+    val fecha: Long, val estado: String, val revisor: String,
+    val fechaRevision: Long, val motivo: String
+)
 
 /**
  * Sólo para el MVP académico, sin datos personales ni permisos institucionales.
@@ -47,9 +79,25 @@ class AuthRepository(context: Context) {
         "cmq_salud_cuentas_demo_v1", Context.MODE_PRIVATE
     )
 
+    private val _cambios = MutableStateFlow(0L)
+    val cambios = _cambios.asStateFlow()
+
     init {
         depurarCamposDomicilioAnteriores()
-        asegurarAdministradorInicial()
+        migrarIdentificadores()
+    }
+
+    @Synchronized
+    fun requiereConfiguracion(): Boolean = cargarCuentas().length() == 0
+
+    private fun refrescar() { _cambios.value += 1L }
+
+    private fun migrarIdentificadores() {
+        val cuentas = cargarCuentas()
+        val sinIdentificador = elementos(cuentas).filter { it.optString("id").isBlank() }
+        if (sinIdentificador.isEmpty()) return
+        sinIdentificador.forEach { it.put("id", UUID.randomUUID().toString()) }
+        check(preferences.edit().putString("cuentas", cuentas.toString()).commit())
     }
 
     /** Cambio de modelo de perfil: elimina calles y números ya innecesarios. */
@@ -105,24 +153,20 @@ class AuthRepository(context: Context) {
         else "No fue posible guardar la región y comuna."
     }
 
-    /** Primera cuenta = admin del piloto. Con cuentas anteriores, la primera existente se migra. */
-    @Synchronized
-    private fun asegurarAdministradorInicial() {
-        val cuentas = cargarCuentas()
-        if (cuentas.length() == 0) return
-        val tieneAdmin = (0 until cuentas.length()).any {
-            rolDe(cuentas.optJSONObject(it)) == RolDemo.ADMINISTRADOR
-        }
-        if (!tieneAdmin) {
-            val primera = cuentas.optJSONObject(0) ?: return
-            primera.put("rol", RolDemo.ADMINISTRADOR.name)
-            registrarCambio(cuentas, "Administrador inicial asignado a ${primera.optString("correo")}")
-        }
-    }
-
     /** Devuelve null cuando se completa la operación, o un mensaje si falla. */
     @Synchronized
-    fun registrar(datos: DatosRegistroUsuario, clave: String): String? {
+    fun registrar(datos: DatosRegistroUsuario, clave: String, configurar: Boolean = false): String? {
+        val actor = sesionActual()
+        if (configurar && !requiereConfiguracion()) return "La administración inicial ya está configurada."
+        if (!configurar && actor?.rol != RolDemo.ADMINISTRADOR) {
+            return "Solo un administrador de RR. HH. puede crear cuentas."
+        }
+        val rol = if (configurar) RolDemo.ADMINISTRADOR else datos.rol
+        if (rol.necesitaUnidad() && datos.unidad.isBlank()) return "Indica la unidad asignada."
+        if (datos.nombres.trim().length < 2 || !ValidacionRut.valido(datos.rut) ||
+            !Patterns.EMAIL_ADDRESS.matcher(datos.correo.trim()).matches() ||
+            clave.length < 8 || !clave.any(Char::isDigit) || !clave.any(Char::isLetter)
+        ) return "Revisa los datos de identificación y acceso." 
         val normalized = normalizar(datos.correo)
         val cuentasPrevias = cargarCuentas()
         if (buscarEn(cuentasPrevias, normalized) != null) return "Este correo ya está registrado en el piloto."
@@ -150,9 +194,11 @@ class AuthRepository(context: Context) {
             val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
             val digest = hash(clave, salt)
             val cuentas = cuentasPrevias
-            val primerUsuario = cuentas.length() == 0
-            val rol = if (primerUsuario) RolDemo.ADMINISTRADOR else RolDemo.FUNCIONARIO
             cuentas.put(JSONObject().apply {
+                put("id", UUID.randomUUID().toString())
+                put("unidad", datos.unidad.trim())
+                put("contrato", datos.contrato.name)
+                put("accesoSensible", datos.accesoSensible && rol.admiteDatosSensibles())
                 put("nombre", "${datos.nombres.trim()} ${datos.apellidoPaterno.trim()}".trim())
                 put("nombres", datos.nombres.trim())
                 put("apellidoPaterno", datos.apellidoPaterno.trim())
@@ -170,14 +216,15 @@ class AuthRepository(context: Context) {
             })
             val audit = cargarAuditoria().apply {
                 put(JSONObject().put("fecha", System.currentTimeMillis())
-                    .put("descripcion", "Cuenta creada: $normalized (${rol.name})"))
+                    .put("descripcion", "${actor?.correo ?: "Configuración inicial"} creó $normalized (${rol.etiqueta})"))
             }
-            val guardado = preferences.edit()
-                .putString("cuentas", cuentas.toString())
-                .putString("sesion", normalized)
-                .putString("auditoria", ultimosEventos(audit).toString())
-                .commit()
-            if (guardado) null else "No se pudieron guardar los datos de acceso."
+            val editor = preferences.edit().putString("cuentas", cuentas.toString())
+                .putString("auditoria", audit.toString())
+            if (configurar) editor.putString("sesion", normalized)
+            if (editor.commit()) {
+                refrescar()
+                null
+            } else "No se pudieron guardar los datos de acceso."
         } catch (_: Exception) {
             "No se pudo completar el registro. Inténtalo nuevamente."
         }
@@ -193,6 +240,7 @@ class AuthRepository(context: Context) {
             if (!MessageDigest.isEqual(esperado, hash(clave, salt))) {
                 "Correo o contraseña incorrectos."
             } else if (preferences.edit().putString("sesion", normalizar(correo)).commit()) {
+                refrescar()
                 null
             } else {
                 "No se pudo guardar la sesión de demostración."
@@ -202,7 +250,11 @@ class AuthRepository(context: Context) {
         }
     }
 
-    fun cerrarSesion() { preferences.edit().remove("sesion").apply() }
+    @Synchronized
+    fun cerrarSesion() {
+        preferences.edit().remove("sesion").apply()
+        refrescar()
+    }
 
     @Synchronized
     fun listarCuentas(solicitante: String): List<CuentaAdministrable> {
@@ -212,7 +264,8 @@ class AuthRepository(context: Context) {
             CuentaAdministrable(
                 cuenta.optString("nombre"), cuenta.optString("correo"),
                 rolDe(cuenta), cuenta.optBoolean("habilitada", true),
-                cuenta.optString("rut"), cuenta.optString("celular")
+                cuenta.optString("rut"), cuenta.optString("celular"),
+                cuenta.optString("unidad"), contratoDe(cuenta), cuenta.optBoolean("accesoSensible")
             )
         }
     }
@@ -241,36 +294,36 @@ class AuthRepository(context: Context) {
     }
 
     @Synchronized
-    fun cambiarRol(solicitante: String, objetivo: String, rol: RolDemo): String? {
-        val error = validarGestion(solicitante, objetivo)
-        if (error != null) return error
+    fun cambiarPermisos(
+        solicitante: String, objetivo: String, rol: RolDemo,
+        unidad: String, contrato: ContratoDemo, accesoSensible: Boolean
+    ): String? {
+        validarGestion(solicitante, objetivo)?.let { return it }
+        if (rol.necesitaUnidad() && unidad.isBlank()) return "Indica la unidad asignada."
         val cuentas = cargarCuentas()
         val cuenta = buscarEn(cuentas, objetivo) ?: return "La cuenta ya no existe."
-        if (rolDe(cuenta) == RolDemo.ADMINISTRADOR && rol != RolDemo.ADMINISTRADOR && numeroAdministradores(cuentas) <= 1) {
-            return "Debe quedar al menos una cuenta administradora."
-        }
-        cuenta.put("rol", rol.name)
-        return if (registrarCambio(cuentas, "$solicitante cambió a ${normalizar(objetivo)} al rol ${rol.name}")) null
-        else "No se pudo cambiar el rol."
+        if (rolDe(cuenta) == RolDemo.ADMINISTRADOR && cuenta.optBoolean("habilitada", true) &&
+            rol != RolDemo.ADMINISTRADOR && numeroAdministradores(cuentas) <= 1
+        ) return "Debe quedar al menos un administrador activo."
+        val permiso = accesoSensible && rol.admiteDatosSensibles()
+        val anterior = "${rolDe(cuenta).etiqueta}, ${cuenta.optString("unidad")}, ${contratoDe(cuenta).etiqueta}, " +
+            "sensibles: ${cuenta.optBoolean("accesoSensible")}"
+        cuenta.put("rol", rol.name).put("unidad", unidad.trim()).put("contrato", contrato.name)
+            .put("accesoSensible", permiso)
+        val nuevo = "${rol.etiqueta}, ${unidad.trim()}, ${contrato.etiqueta}, sensibles: $permiso"
+        return if (registrarCambio(cuentas, "$solicitante actualizó permisos de $objetivo ($anterior → $nuevo)")) null
+        else "No se pudieron actualizar los permisos."
     }
 
     @Synchronized
-    fun eliminarCuenta(solicitante: String, objetivo: String): String? {
-        val error = validarGestion(solicitante, objetivo)
-        if (error != null) return error
-        val cuentas = cargarCuentas()
-        val cuenta = buscarEn(cuentas, objetivo) ?: return "La cuenta ya no existe."
-        if (rolDe(cuenta) == RolDemo.ADMINISTRADOR && numeroAdministradores(cuentas) <= 1) {
-            return "No puedes eliminar al último administrador."
-        }
-        val restantes = JSONArray()
-        for (i in 0 until cuentas.length()) {
-            val item = cuentas.optJSONObject(i) ?: continue
-            if (item.optString("correo") != normalizar(objetivo)) restantes.put(item)
-        }
-        return if (registrarCambio(restantes, "$solicitante eliminó la cuenta ${normalizar(objetivo)}")) null
-        else "No se pudo eliminar la cuenta."
+    fun buscarTitular(id: String?): UsuarioDemo? = id?.let { identificador ->
+        elementos(cargarCuentas()).firstOrNull { it.optString("id") == identificador }?.let(::usuarioDe)
     }
+
+    @Synchronized
+    fun titularesDisponibles(): List<UsuarioDemo> = elementos(cargarCuentas())
+        .filter { it.optBoolean("habilitada", true) && rolDe(it) != RolDemo.ADMINISTRADOR }
+        .map(::usuarioDe).sortedBy { it.nombre }
 
     private fun validarGestion(solicitante: String, objetivo: String): String? = when {
         !esAdministradorActivo(solicitante) -> "Acceso denegado: se requiere rol administrador."
@@ -286,22 +339,143 @@ class AuthRepository(context: Context) {
     }
 
     private fun numeroAdministradores(cuentas: JSONArray): Int =
-        (0 until cuentas.length()).count { rolDe(cuentas.optJSONObject(it)) == RolDemo.ADMINISTRADOR }
+        elementos(cuentas).count { rolDe(it) == RolDemo.ADMINISTRADOR && it.optBoolean("habilitada", true) }
 
-    private fun registrarCambio(cuentas: JSONArray, descripcion: String): Boolean {
+    private fun registrarCambio(cuentas: JSONArray, descripcion: String, correoSesion: String? = null): Boolean {
         val eventos = cargarAuditoria()
         eventos.put(JSONObject().put("fecha", System.currentTimeMillis()).put("descripcion", descripcion))
-        return preferences.edit()
-            .putString("cuentas", cuentas.toString())
-            .putString("auditoria", ultimosEventos(eventos).toString()).commit()
+        val editor = preferences.edit().putString("cuentas", cuentas.toString())
+            .putString("auditoria", eventos.toString())
+        if (correoSesion != null) editor.putString("sesion", correoSesion)
+        if (!editor.commit()) return false
+        refrescar()
+        return true
     }
 
-    private fun ultimosEventos(eventos: JSONArray): JSONArray {
-        val resultado = JSONArray()
-        for (i in maxOf(0, eventos.length() - 60) until eventos.length()) {
-            resultado.put(eventos.optJSONObject(i))
+    @Synchronized
+    fun actualizarContacto(correo: String, celular: String, fijo: String): String? {
+        val usuario = sesionActual() ?: return "Inicia sesión."
+        val email = normalizar(correo)
+        val movil = celular.trim()
+        val telefono = fijo.trim()
+        if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) return "Ingresa un correo válido."
+        if (!Regex("[+]569[0-9]{8}").matches(movil)) return "Usa +569 seguido de 8 dígitos."
+        if (telefono.isNotBlank() && !Regex("[+]56[0-9]{8,10}").matches(telefono)) return "Revisa el teléfono fijo."
+        val cuentas = cargarCuentas()
+        val cuenta = buscarEn(cuentas, usuario.correo) ?: return "Cuenta no encontrada."
+        val otras = elementos(cuentas).filter { it.optString("id") != usuario.id }
+        if (otras.any { it.optString("correo") == email }) return "Ese correo ya se encuentra registrado."
+        when (NumeroTelefonoRegistro.buscarDuplicado(movil, telefono, otras.map {
+            it.optString("celular") to it.optString("fijo")
+        })) {
+            NumeroTelefonoRegistro.Campo.CELULAR -> return ERROR_CELULAR_DUPLICADO
+            NumeroTelefonoRegistro.Campo.FIJO -> return ERROR_FIJO_DUPLICADO
+            null -> Unit
         }
-        return resultado
+        val campos = buildList {
+            if (usuario.correo != email) add("correo")
+            if (cuenta.optString("celular") != movil) add("celular")
+            if (cuenta.optString("fijo") != telefono) add("teléfono fijo")
+        }
+        if (campos.isEmpty()) return null
+        cuenta.put("correo", email).put("celular", movil).put("fijo", telefono)
+        return if (registrarCambio(cuentas, "${usuario.correo} actualizó ${campos.joinToString()}", email)) null
+        else "No se pudo guardar el contacto."
+    }
+
+    @Synchronized
+    fun solicitarDatos(nombre: String, rut: String): String? {
+        val usuario = sesionActual() ?: return "Inicia sesión."
+        val actual = obtenerCuenta(usuario.correo) ?: return "Cuenta no encontrada."
+        val propuesto = nombre.trim()
+        val rutPropuesto = normalizarRut(rut)
+        if (propuesto.length < 3 || !ValidacionRut.valido(rut)) return "Revisa el nombre y el RUT ficticios."
+        if (propuesto == usuario.nombre && rutPropuesto == actual.optString("rut")) return "Ingresa al menos un cambio."
+        val solicitudes = cargarSolicitudes()
+        if (elementos(solicitudes).any {
+            it.optString("titularId") == usuario.id && it.optString("estado") == ReglasRevision.PENDIENTE
+        }) return "Ya tienes una corrección en revisión."
+        if (elementos(cargarCuentas()).any {
+            it.optString("id") != usuario.id && normalizarRut(it.optString("rut")) == rutPropuesto
+        }) return "El RUT ya se encuentra registrado."
+        solicitudes.put(JSONObject()
+            .put("id", UUID.randomUUID().toString()).put("titularId", usuario.id)
+            .put("titular", usuario.nombre).put("solicitante", usuario.correo)
+            .put("nombreAnterior", usuario.nombre).put("rutAnterior", actual.optString("rut"))
+            .put("nombreSolicitado", propuesto).put("rutSolicitado", rutPropuesto)
+            .put("estado", ReglasRevision.PENDIENTE).put("fecha", System.currentTimeMillis()))
+        return guardarSolicitudes(solicitudes)
+    }
+
+    @Synchronized
+    fun solicitudesDatos(): List<SolicitudDatosPersonales> {
+        val usuario = sesionActual() ?: return emptyList()
+        return elementos(cargarSolicitudes()).filter {
+            it.optString("titularId") == usuario.id ||
+                (usuario.rol == RolDemo.RECURSOS_HUMANOS && usuario.accesoSensible)
+        }.asReversed().map {
+            SolicitudDatosPersonales(it.optString("id"), it.optString("titular"), it.optString("titularId"),
+                it.optString("nombreAnterior"), it.optString("rutAnterior"),
+                it.optString("nombreSolicitado"), it.optString("rutSolicitado"),
+                it.optLong("fecha"), it.optString("estado"), it.optString("revisor"),
+                it.optLong("fechaRevision"), it.optString("motivo"))
+        }
+    }
+
+    @Synchronized
+    fun revisarDatos(id: String, estado: String, motivo: String): String? {
+        val actor = sesionActual() ?: return "Inicia sesión."
+        if (actor.rol != RolDemo.RECURSOS_HUMANOS || !actor.accesoSensible) return "Se requiere autorización de RR. HH."
+        ReglasRevision.errorRevision(estado, motivo)?.let { return it }
+        val solicitudes = cargarSolicitudes()
+        val solicitud = elementos(solicitudes).firstOrNull {
+            it.optString("id") == id && it.optString("estado") == ReglasRevision.PENDIENTE
+        } ?: return "La solicitud ya fue revisada."
+        val cuentas = cargarCuentas()
+        if (estado == ReglasRevision.APROBADO) {
+            val titular = elementos(cuentas).firstOrNull {
+                it.optString("id") == solicitud.optString("titularId")
+            } ?: return "Cuenta no encontrada."
+            val rut = solicitud.optString("rutSolicitado")
+            if (elementos(cuentas).any {
+                it.optString("id") != titular.optString("id") && normalizarRut(it.optString("rut")) == rut
+            }) return "El RUT ya se encuentra registrado."
+            if (titular.optString("nombre") != solicitud.optString("nombreAnterior") ||
+                titular.optString("rut") != solicitud.optString("rutAnterior")
+            ) return "Los datos vigentes cambiaron. Rechaza la solicitud con el motivo."
+            if (titular.optString("nombre") != solicitud.optString("nombreSolicitado")) {
+                titular.put("nombre", solicitud.optString("nombreSolicitado"))
+                titular.put("nombres", solicitud.optString("nombreSolicitado"))
+                titular.put("apellidoPaterno", "").put("apellidoMaterno", "")
+            }
+            titular.put("rut", rut)
+        }
+        solicitud.put("estado", estado).put("revisor", actor.nombre).put("revisorCorreo", actor.correo)
+            .put("fechaRevision", System.currentTimeMillis()).put("motivo", motivo.trim())
+        return guardarSolicitudes(solicitudes, cuentas)
+    }
+
+    private fun guardarSolicitudes(solicitudes: JSONArray, cuentas: JSONArray? = null): String? {
+        val editor = preferences.edit().putString("solicitudes_datos_oficiales", solicitudes.toString())
+        cuentas?.let { editor.putString("cuentas", it.toString()) }
+        if (!editor.commit()) return "No se pudo registrar la solicitud."
+        refrescar()
+        return null
+    }
+
+    private fun cargarSolicitudes(): JSONArray =
+        JSONArray(preferences.getString("solicitudes_datos_oficiales", "[]") ?: "[]")
+
+    @Synchronized
+    fun lecturaAvisos(): Long = sesionActual()?.let {
+        preferences.getLong("avisos_vistos_${it.id}", 0L)
+    } ?: 0L
+
+    @Synchronized
+    fun marcarAvisosVistos() {
+        val usuario = sesionActual() ?: return
+        preferences.edit().putLong("avisos_vistos_${usuario.id}", System.currentTimeMillis()).apply()
+        refrescar()
     }
 
     private fun cargarAuditoria(): JSONArray = try {
@@ -324,12 +498,20 @@ class AuthRepository(context: Context) {
     }
 
     private fun usuarioDe(cuenta: JSONObject) = UsuarioDemo(
-        cuenta.optString("nombre"), cuenta.optString("correo"), rolDe(cuenta)
+        cuenta.optString("nombre"), cuenta.optString("correo"), rolDe(cuenta),
+        cuenta.optString("id"), cuenta.optString("unidad"), cuenta.optBoolean("accesoSensible")
     )
 
     private fun rolDe(cuenta: JSONObject?): RolDemo =
-        if (cuenta?.optString("rol") == RolDemo.ADMINISTRADOR.name) RolDemo.ADMINISTRADOR
-        else RolDemo.FUNCIONARIO
+        RolDemo.entries.firstOrNull { it.name == cuenta?.optString("rol") } ?: RolDemo.FUNCIONARIO
+
+    private fun contratoDe(cuenta: JSONObject): ContratoDemo =
+        ContratoDemo.entries.firstOrNull { it.name == cuenta.optString("contrato") } ?: ContratoDemo.INDEFINIDO
+
+    private fun elementos(array: JSONArray): List<JSONObject> =
+        (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+
+    private fun normalizarRut(rut: String) = rut.uppercase(Locale.ROOT).filter { it.isDigit() || it == 'K' }
 
     private fun hash(clave: String, salt: ByteArray): ByteArray {
         val spec = PBEKeySpec(clave.toCharArray(), salt, 120_000, 256)
@@ -338,3 +520,7 @@ class AuthRepository(context: Context) {
         } finally { spec.clearPassword() }
     }
 }
+
+fun RolDemo.necesitaUnidad() = this in setOf(RolDemo.FUNCIONARIO, RolDemo.JEFATURA, RolDemo.ADMINISTRATIVO)
+
+fun RolDemo.admiteDatosSensibles() = this in setOf(RolDemo.RECURSOS_HUMANOS, RolDemo.ADMINISTRATIVO)

@@ -2,11 +2,16 @@ package cl.duoc.cmqsalud.data
 
 import android.content.Context
 import androidx.room.withTransaction
+import cl.duoc.cmqsalud.data.AlcanceDocumental.Acceso
+import cl.duoc.cmqsalud.model.CambioDocumento
 import cl.duoc.cmqsalud.model.Documento
 import cl.duoc.cmqsalud.model.EventoAuditoriaDocumento
 import cl.duoc.cmqsalud.model.ReglasRevision
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
+import cl.duoc.cmqsalud.model.SeguimientoDocumento
+import cl.duoc.cmqsalud.model.contenido
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.withContext
 
 class DocumentoRepository(
     private val database: CMQDatabase,
@@ -14,156 +19,255 @@ class DocumentoRepository(
     private val context: Context
 ) {
     private val dao = database.documentoDao()
-    fun observarTodos(): Flow<List<Documento>> = dao.observarTodos()
-    fun observarPorId(id: Int): Flow<Documento?> = dao.observarPorId(id)
-    fun observarHistorial(id: Int): Flow<List<EventoAuditoriaDocumento>> = dao.observarHistorial(id)
-    fun observarPapelera(): Flow<List<Documento>> = dao.observarEliminados().map {
-        if (auth.sesionActual()?.rol == RolDemo.ADMINISTRADOR) it else emptyList()
-    }
-    fun observarAuditoriaGlobal(): Flow<List<EventoAuditoriaDocumento>> = dao.observarAuditoriaGlobal().map {
-        if (auth.sesionActual()?.rol == RolDemo.ADMINISTRADOR) it else emptyList()
+
+    fun observarTodos() = combine(dao.observarTodos(), auth.cambios) { documentos, _ ->
+        val usuario = auth.sesionActual() ?: return@combine emptyList()
+        documentos.mapNotNull { visible(usuario, it) }
     }
 
-    private fun actor() = auth.sesionActual() ?: error("Debes iniciar sesión para modificar documentos.")
+    fun observarPorId(id: Int) = combine(dao.observarPorId(id), auth.cambios) { documento, _ ->
+        val usuario = auth.sesionActual() ?: return@combine null
+        documento?.takeIf { it.deletedAt == null }?.let { visible(usuario, it) }
+    }
+
+    fun observarHistorial(id: Int) = combine(
+        dao.observarHistorial(id), dao.observarPorId(id), auth.cambios
+    ) { eventos, documento, _ ->
+        val usuario = auth.sesionActual()
+        if (usuario != null && documento != null && documento.deletedAt == null &&
+            acceso(usuario, documento) == Acceso.COMPLETO
+        ) eventos else emptyList()
+    }
+
+    fun observarCambios(id: Int) = combine(
+        dao.observarCambiosDocumento(id), dao.observarPorId(id), auth.cambios
+    ) { cambios, documento, _ ->
+        val usuario = auth.sesionActual()
+        if (usuario != null && documento != null && documento.deletedAt == null &&
+            acceso(usuario, documento) == Acceso.COMPLETO
+        ) cambios else emptyList()
+    }
+
+    fun observarSeguimiento() = combine(dao.observarTodos(), dao.observarCambios(), auth.cambios) { docs, cambios, _ ->
+        val usuario = auth.sesionActual() ?: return@combine emptyList()
+        val documentos = docs.associateBy(Documento::id)
+        cambios.mapNotNull { cambio ->
+            val documento = documentos[cambio.documentoId] ?: return@mapNotNull null
+            if (acceso(usuario, documento) == Acceso.COMPLETO &&
+                (cambio.solicitanteId == usuario.id || AlcanceDocumental.puedeRevisar(usuario, documento, titular(documento)))
+            ) SeguimientoDocumento(documento, cambio) else null
+        }
+    }
+
+    fun observarResultadosIniciales() = combine(dao.observarTodos(), dao.observarCambios(), auth.cambios) { docs, cambios, _ ->
+        val usuario = auth.sesionActual() ?: return@combine emptyList()
+        val versionesAprobadas = cambios.filter { it.estado == ReglasRevision.APROBADO }.map { it.documentoId }.toSet()
+        docs.filter {
+            (it.creadoPorId == usuario.id || it.titularId == usuario.id) &&
+                it.fechaRevision != null && it.estado != ReglasRevision.PENDIENTE &&
+                it.id !in versionesAprobadas && acceso(usuario, it) == Acceso.COMPLETO
+        }
+    }
+
+    fun observarPapelera() = combine(dao.observarEliminados(), auth.cambios) { documentos, _ ->
+        val usuario = auth.sesionActual()?.takeIf { it.rol == RolDemo.RECURSOS_HUMANOS } ?: return@combine emptyList()
+        documentos.filter { acceso(usuario, it) == Acceso.COMPLETO }
+    }
+
+    fun observarAuditoriaGlobal() = combine(dao.observarAuditoriaGlobal(), auth.cambios) { eventos, _ ->
+        if (auth.sesionActual()?.rol != RolDemo.ADMINISTRADOR) return@combine emptyList()
+        // La auditoría operativa del administrador omite nombres de documentos y observaciones.
+        eventos.map { it.copy(documentoNombre = "Registro ${it.documentoId}", descripcion = "Evento documental registrado") }
+    }
+
+    fun titularesDeCarga(): List<UsuarioDemo> {
+        val usuario = auth.sesionActual() ?: return emptyList()
+        return auth.titularesDisponibles().filter { AlcanceDocumental.puedeElegirTitular(usuario, it) }
+    }
+
+    fun tiposDeCarga() = auth.sesionActual()?.let(AlcanceDocumental::tiposDeCarga).orEmpty()
+    fun puedeSolicitar(documento: Documento) = auth.sesionActual()?.let {
+        AlcanceDocumental.puedeSolicitar(it, documento, titular(documento))
+    } ?: false
+    fun puedeRevisar(documento: Documento) = auth.sesionActual()?.let {
+        AlcanceDocumental.puedeRevisar(it, documento, titular(documento))
+    } ?: false
+    fun puedeRetirar(documento: Documento) = auth.sesionActual()?.let {
+        AlcanceDocumental.puedeRetirar(it, documento, titular(documento))
+    } ?: false
+
+    private fun actor() = auth.sesionActual() ?: error("Inicia sesión para continuar.")
+    private fun titular(documento: Documento) = auth.buscarTitular(documento.titularId)
+    private fun acceso(usuario: UsuarioDemo, documento: Documento) =
+        AlcanceDocumental.acceso(usuario, documento, titular(documento))
+
+    private fun visible(usuario: UsuarioDemo, documento: Documento): Documento? = when (acceso(usuario, documento)) {
+        Acceso.NINGUNO -> null
+        Acceso.COMPLETO -> documento.copy(funcionario = titular(documento)?.nombre ?: documento.funcionario)
+        Acceso.ESTADO -> documento.copy(
+            nombre = "Licencia médica", descripcion = "", adjuntoUri = null, adjuntoNombre = null,
+            observacionRevision = "", revisadoPor = null, fechaRevision = null
+        ).also { it.soloEstado = true }
+    }
+
+    private fun titularAutorizado(usuario: UsuarioDemo, id: String?): UsuarioDemo =
+        auth.titularesDisponibles().firstOrNull { it.id == id && AlcanceDocumental.puedeElegirTitular(usuario, it) }
+            ?: error("Selecciona un funcionario dentro de tu ámbito autorizado.")
+
+    private fun validarContenido(documento: Documento) {
+        require(documento.nombre.trim().length >= 3 && documento.descripcion.length <= 500) {
+            "Revisa el nombre y la descripción."
+        }
+    }
+
+    private suspend fun adjuntoPrivado(uri: String?, nombre: String?): String? = uri?.let {
+        withContext(Dispatchers.IO) { AdjuntoUtils.conservar(context, it, nombre) }
+    }
 
     suspend fun guardar(documento: Documento): Long = database.withTransaction {
         val responsable = actor()
-        // Al crear, la fecha de modificación parte igual a la fecha de creación.
-        val nuevoDocumento = documento.copy(fechaModificacion = documento.fechaCarga)
-        val id = dao.insertar(nuevoDocumento)
-        dao.registrarEvento(EventoAuditoriaDocumento(
-            documentoId = id.toInt(), documentoNombre = nuevoDocumento.nombre,
-            actorCorreo = responsable.correo, actorNombre = responsable.nombre,
-            accion = "CREACIÓN", descripcion = "Documento registrado en el piloto",
-            fecha = nuevoDocumento.fechaCarga
-        ))
-        id
+        validarContenido(documento)
+        require(documento.tipo in AlcanceDocumental.tiposDeCarga(responsable)) { "Tu perfil no puede cargar ese tipo documental." }
+        val titular = titularAutorizado(responsable, documento.titularId)
+        val uri = adjuntoPrivado(documento.adjuntoUri, documento.adjuntoNombre)
+        check(actor() == responsable) { "La sesión cambió." }
+        val nuevo = documento.copy(
+            id = 0, funcionario = titular.nombre, titularId = titular.id, creadoPorId = responsable.id,
+            adjuntoUri = uri, estado = ReglasRevision.PENDIENTE, fechaModificacion = documento.fechaCarga,
+            deletedAt = null, observacionRevision = "", revisadoPor = null, fechaRevision = null
+        )
+        val id = dao.insertar(nuevo).toInt()
+        evento(nuevo.copy(id = id), responsable, "CREACIÓN", "Documento enviado a revisión")
+        id.toLong()
     }
 
-    suspend fun actualizar(documento: Documento): Boolean = database.withTransaction {
+    suspend fun actualizar(documento: Documento, reenvioDe: Long? = null): Boolean = database.withTransaction {
         val responsable = actor()
+        validarContenido(documento)
         val anterior = dao.buscarPorId(documento.id) ?: return@withTransaction false
         if (anterior.deletedAt != null) return@withTransaction false
-        val cambios = buildList {
+        check(AlcanceDocumental.puedeSolicitar(responsable, anterior, titular(anterior))) { "Tu perfil no puede solicitar esta corrección." }
+        check(anterior.fechaModificacion == documento.fechaModificacion) { "El documento cambió. Abre la versión vigente." }
+        check(dao.cambioPendiente(anterior.id) == null) { "Ya existe una corrección en revisión." }
+        val reenviada = reenvioDe?.let { id ->
+            dao.buscarCambio(id)?.takeIf {
+                it.documentoId == anterior.id && it.solicitanteId == responsable.id && it.estado == ReglasRevision.RECHAZADO
+            } ?: error("La solicitud no se puede reenviar.")
+        }
+        val titularPropuesto = if (anterior.titularId == null) {
+            check(responsable.rol == RolDemo.RECURSOS_HUMANOS)
+            titularAutorizado(responsable, documento.titularId)
+        } else titular(anterior) ?: error("No se encuentra el titular del documento.")
+        // El tipo oficial conserva su clasificación de acceso durante la corrección.
+        val campos = buildList {
             if (anterior.nombre != documento.nombre) add("nombre")
             if (anterior.descripcion != documento.descripcion) add("descripción")
-            if (anterior.tipo != documento.tipo) add("tipo")
-            if (anterior.funcionario != documento.funcionario) add("funcionario asociado")
             if (anterior.adjuntoUri != documento.adjuntoUri || anterior.adjuntoNombre != documento.adjuntoNombre) add("adjunto")
+            if (anterior.titularId != titularPropuesto.id) add("titular")
         }
-        if (cambios.isEmpty()) return@withTransaction true
-        // Propuesta del piloto: editar un documento ya revisado exige volver a revisarlo.
-        // El estado anterior queda conservado en la auditoría.
-        val reabrir = anterior.estado != ReglasRevision.PENDIENTE
-        val ahora = System.currentTimeMillis()
-        val actualizado = documento.copy(
-            fechaModificacion = ahora,
-            estado = if (reabrir) ReglasRevision.PENDIENTE else anterior.estado,
-            observacionRevision = if (reabrir) "" else anterior.observacionRevision,
-            revisadoPor = if (reabrir) null else anterior.revisadoPor,
-            fechaRevision = if (reabrir) null else anterior.fechaRevision
-        )
-        val correcto = dao.actualizar(actualizado) > 0
-        if (correcto) dao.registrarEvento(EventoAuditoriaDocumento(
-            documentoId = documento.id, documentoNombre = documento.nombre,
-            actorCorreo = responsable.correo, actorNombre = responsable.nombre,
-            accion = "EDICIÓN", descripcion = "Campos: ${cambios.joinToString(", ")}" +
-                if (reabrir) ". Estado anterior: ${anterior.estado}; vuelve a Pendiente (regla del piloto)" else "",
-            fecha = ahora
+        check(campos.isNotEmpty()) { "Ingresa un cambio para enviar a revisión." }
+        val propuesta = documento.contenido().let {
+            if (it.adjuntoUri == anterior.adjuntoUri) it
+            else it.copy(adjuntoUri = adjuntoPrivado(it.adjuntoUri, it.adjuntoNombre))
+        }
+        val anteriorContenido = anterior.contenido().let {
+            if (it.adjuntoUri?.startsWith("content:") == true) {
+                val copia = runCatching { adjuntoPrivado(it.adjuntoUri, it.adjuntoNombre) }.getOrNull()
+                it.copy(adjuntoUri = copia ?: it.adjuntoUri)
+            } else it
+        }
+        check(actor() == responsable) { "La sesión cambió." }
+        val solicitud = dao.insertarCambio(CambioDocumento(
+            documentoId = anterior.id, titularPropuestoId = titularPropuesto.id,
+            titularPropuestoNombre = titularPropuesto.nombre, solicitanteId = responsable.id,
+            solicitanteNombre = responsable.nombre, solicitanteCorreo = responsable.correo,
+            fechaSolicitud = System.currentTimeMillis(), anterior = anteriorContenido, propuesta = propuesta,
+            campos = campos.joinToString(), reenvioDe = reenviada?.id
         ))
-        correcto
+        evento(anterior, responsable, if (reenviada == null) "SOLICITUD" else "REENVÍO",
+            "Solicitud #$solicitud. Campos: ${campos.joinToString()}. La versión vigente se conserva.")
+        true
     }
 
-    /** La revisión es exclusiva del rol administrador, validado aquí y NO solo en UI. */
-    suspend fun revisar(id: Int, nuevoEstado: String, observacion: String): Boolean = database.withTransaction {
-        val responsable = actor()
-        if (responsable.rol != RolDemo.ADMINISTRADOR) error("Solo una cuenta administradora puede revisar documentos")
-        ReglasRevision.errorRevision(nuevoEstado, observacion)?.let { error(it) }
-        val anterior = dao.buscarPorId(id) ?: return@withTransaction false
-        if (anterior.deletedAt != null) return@withTransaction false
-        if (anterior.estado == nuevoEstado && anterior.observacionRevision == observacion.trim())
-            return@withTransaction true
-        val ahora = System.currentTimeMillis()
-        val revisado = anterior.copy(
-            estado = nuevoEstado,
-            observacionRevision = observacion.trim(),
-            revisadoPor = responsable.nombre,
-            fechaRevision = ahora,
-            fechaModificacion = ahora
-        )
-        val correcto = dao.actualizar(revisado) > 0
-        if (correcto) dao.registrarEvento(EventoAuditoriaDocumento(
-            documentoId = id, documentoNombre = anterior.nombre,
-            actorCorreo = responsable.correo, actorNombre = responsable.nombre,
-            accion = "REVISIÓN", descripcion = "Estado: ${anterior.estado} → $nuevoEstado" +
-                if (observacion.isNotBlank()) ". Observación: ${observacion.trim()}" else ". Sin observaciones",
-            fecha = ahora
-        ))
-        correcto
-    }
+    suspend fun revisar(id: Int, cambioId: Long?, nuevoEstado: String, observacion: String): Boolean =
+        database.withTransaction {
+            val responsable = actor()
+            ReglasRevision.errorRevision(nuevoEstado, observacion)?.let { error(it) }
+            val anterior = dao.buscarPorId(id) ?: return@withTransaction false
+            if (anterior.deletedAt != null) return@withTransaction false
+            check(AlcanceDocumental.puedeRevisar(responsable, anterior, titular(anterior))) { "Tu perfil no puede realizar esta revisión." }
+            val cambio = dao.cambioPendiente(id)
+            check(cambio?.id == cambioId) { "La solicitud cambió. Abre el detalle nuevamente." }
+            if (cambio == null && anterior.estado != ReglasRevision.PENDIENTE) return@withTransaction false
+            val fecha = System.currentTimeMillis()
+            val motivo = observacion.trim()
+            if (cambio != null) {
+                check(dao.actualizarCambio(cambio.copy(
+                    estado = nuevoEstado, revisorNombre = responsable.nombre, revisorCorreo = responsable.correo,
+                    fechaRevision = fecha, motivo = motivo
+                )) == 1)
+            }
+            val aplicar = cambio == null || nuevoEstado == ReglasRevision.APROBADO
+            if (aplicar) {
+                val contenido = cambio?.propuesta ?: anterior.contenido()
+                check(dao.actualizar(anterior.copy(
+                    nombre = contenido.nombre, descripcion = contenido.descripcion, adjuntoUri = contenido.adjuntoUri,
+                    adjuntoNombre = contenido.adjuntoNombre, estado = nuevoEstado,
+                    titularId = cambio?.titularPropuestoId ?: anterior.titularId,
+                    funcionario = cambio?.titularPropuestoNombre ?: anterior.funcionario,
+                    observacionRevision = motivo, revisadoPor = responsable.nombre,
+                    fechaRevision = fecha, fechaModificacion = fecha
+                )) == 1)
+            }
+            val etiqueta = if (cambio == null) "Documento inicial" else "Solicitud #${cambio.id}"
+            evento(anterior, responsable, "REVISIÓN", "$etiqueta: $nuevoEstado" + if (motivo.isBlank()) "" else ". $motivo")
+            true
+        }
 
-    /** Eliminación lógica: el contenido y la bitácora se conservan para restauración. */
     suspend fun eliminar(documento: Documento) = database.withTransaction {
         val responsable = actor()
-        val anterior = dao.buscarPorId(documento.id) ?: error("Documento no encontrado")
-        if (anterior.deletedAt != null) error("Documento ya eliminado")
-        if (dao.actualizar(anterior.copy(deletedAt = System.currentTimeMillis())) == 0)
-            error("No se pudo eliminar el documento")
-        dao.registrarEvento(EventoAuditoriaDocumento(
-            documentoId = anterior.id, documentoNombre = anterior.nombre,
-            actorCorreo = responsable.correo, actorNombre = responsable.nombre,
-            accion = "ELIMINACIÓN", descripcion = "Movido a la papelera de recuperación"
-        ))
+        val anterior = dao.buscarPorId(documento.id) ?: error("Documento no encontrado.")
+        check(AlcanceDocumental.puedeRetirar(responsable, anterior, titular(anterior)) &&
+            anterior.deletedAt == null && dao.contarCambios(anterior.id) == 0
+        ) { "Solo RR. HH. puede retirar documentos pendientes sin historial de cambios." }
+        check(dao.actualizar(anterior.copy(deletedAt = System.currentTimeMillis())) == 1)
+        evento(anterior, responsable, "ELIMINACIÓN", "Movido a la papelera de recuperación")
     }
 
     suspend fun restaurar(id: Int): Boolean = database.withTransaction {
         val responsable = actor()
-        if (responsable.rol != RolDemo.ADMINISTRADOR) error("Acción exclusiva de administración")
         val anterior = dao.buscarPorId(id) ?: return@withTransaction false
-        if (anterior.deletedAt == null || PapeleraRetencion.vencido(anterior.deletedAt))
-            return@withTransaction false
-        val correcto = dao.actualizar(anterior.copy(deletedAt = null)) > 0
-        if (correcto) dao.registrarEvento(EventoAuditoriaDocumento(
-            documentoId = anterior.id, documentoNombre = anterior.nombre,
-            actorCorreo = responsable.correo, actorNombre = responsable.nombre,
-            accion = "RESTAURACIÓN", descripcion = "Documento recuperado desde la papelera"
-        ))
-        correcto
+        check(responsable.rol == RolDemo.RECURSOS_HUMANOS && acceso(responsable, anterior) == Acceso.COMPLETO)
+        if (anterior.deletedAt == null) return@withTransaction false
+        if (PapeleraRetencion.vencido(anterior.deletedAt) && anterior.estado == ReglasRevision.PENDIENTE &&
+            dao.contarCambios(id) == 0
+        ) return@withTransaction false
+        check(dao.actualizar(anterior.copy(deletedAt = null)) == 1)
+        evento(anterior, responsable, "RESTAURACIÓN", "Documento recuperado desde la papelera")
+        true
     }
 
-    /**
-     * CRUD / Delete permanente para pruebas. Solo documentos ya enviados a papelera,
-     * y solo por administrador. El historial permanece en Room.
-     * No elimina URIs externas del selector del sistema.
-     */
     suspend fun borrarDefinitivamente(id: Int): Boolean {
-        val resultado: Pair<Boolean, String?> = database.withTransaction {
+        val anterior = database.withTransaction {
             val responsable = actor()
-            if (responsable.rol != RolDemo.ADMINISTRADOR) {
-                error("Solo un administrador puede eliminar definitivamente")
-            }
-            val anterior = dao.buscarPorId(id) ?: return@withTransaction false to null
-            if (anterior.deletedAt == null) return@withTransaction false to null
-            if (dao.eliminarDefinitivamente(id) == 0) return@withTransaction false to null
-            dao.registrarEvento(EventoAuditoriaDocumento(
-                documentoId = anterior.id,
-                documentoNombre = anterior.nombre,
-                actorCorreo = responsable.correo,
-                actorNombre = responsable.nombre,
-                accion = "PURGA MANUAL",
-                descripcion = "Eliminación definitiva desde papelera; conservada la auditoría"
-            ))
-            true to anterior.adjuntoUri
-        }
-        if (resultado.first) {
-            resultado.second?.let { uri ->
-                // Solo eliminamos la foto privada si ningún otro documento la necesita.
-                if (dao.contarReferenciasAdjunto(uri) == 0) {
-                    AdjuntoUtils.borrarFotoInterna(context, uri)
-                }
+            val documento = dao.buscarPorId(id) ?: return@withTransaction null
+            check(responsable.rol == RolDemo.RECURSOS_HUMANOS && acceso(responsable, documento) == Acceso.COMPLETO)
+            if (dao.eliminarDefinitivamente(id) != 1) return@withTransaction null
+            evento(documento, responsable, "PURGA MANUAL", "Eliminación definitiva desde papelera")
+            documento
+        } ?: return false
+        anterior.adjuntoUri?.let { uri ->
+            if (dao.contarReferenciasAdjunto(uri) == 0) withContext(Dispatchers.IO) {
+                AdjuntoUtils.borrarFotoInterna(context, uri)
             }
         }
-        return resultado.first
+        return true
     }
 
+    private suspend fun evento(doc: Documento, actor: UsuarioDemo, accion: String, descripcion: String) {
+        dao.registrarEvento(EventoAuditoriaDocumento(
+            documentoId = doc.id, documentoNombre = doc.nombre, actorCorreo = actor.correo,
+            actorNombre = actor.nombre, accion = accion, descripcion = descripcion
+        ))
+    }
 }

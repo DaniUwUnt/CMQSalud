@@ -11,12 +11,15 @@ import cl.duoc.cmqsalud.model.RegionesComunasChile
 import cl.duoc.cmqsalud.data.CuentaAdministrable
 import cl.duoc.cmqsalud.data.EventoAdmin
 import cl.duoc.cmqsalud.data.RolDemo
+import cl.duoc.cmqsalud.data.ContratoDemo
+import cl.duoc.cmqsalud.data.necesitaUnidad
 import cl.duoc.cmqsalud.data.UsuarioDemo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -38,7 +41,7 @@ data class AdministracionUiState(
     val mensaje: String? = null
 )
 
-enum class AccionAdmin { ELIMINAR, DESHABILITAR, REACTIVAR, HACER_ADMIN, HACER_FUNCIONARIO }
+enum class AccionAdmin { DESHABILITAR, REACTIVAR }
 
 class AuthViewModel(private val repository: AuthRepository) : ViewModel() {
     private val _estado = MutableStateFlow(AuthUiState(usuario = repository.sesionActual()))
@@ -72,11 +75,8 @@ class AuthViewModel(private val repository: AuthRepository) : ViewModel() {
         viewModelScope.launch {
             val error = withContext(Dispatchers.IO) {
                 when (accion) {
-                    AccionAdmin.ELIMINAR -> repository.eliminarCuenta(administrador.correo, correo)
                     AccionAdmin.DESHABILITAR -> repository.cambiarEstado(administrador.correo, correo, false)
                     AccionAdmin.REACTIVAR -> repository.cambiarEstado(administrador.correo, correo, true)
-                    AccionAdmin.HACER_ADMIN -> repository.cambiarRol(administrador.correo, correo, RolDemo.ADMINISTRADOR)
-                    AccionAdmin.HACER_FUNCIONARIO -> repository.cambiarRol(administrador.correo, correo, RolDemo.FUNCIONARIO)
                 }
             }
             _administracion.update {
@@ -117,9 +117,49 @@ class AuthViewModel(private val repository: AuthRepository) : ViewModel() {
         }
     }
 
-    fun registrar(datos: DatosRegistroUsuario, clave: String, confirmacion: String) {
+    fun requiereConfiguracion() = repository.requiereConfiguracion()
+    val solicitudesDatos = repository.cambios.map { repository.solicitudesDatos() }
+    val lecturaAvisos = repository.cambios.map { repository.lecturaAvisos() }
+    fun marcarAvisosVistos() = repository.marcarAvisosVistos()
+
+    fun cambiarPermisos(
+        correo: String, rol: RolDemo, unidad: String, contrato: ContratoDemo, sensible: Boolean,
+        onResultado: (String?) -> Unit
+    ) = operar(onResultado) {
+        val responsable = repository.sesionActual() ?: error("Inicia sesión.")
+        repository.cambiarPermisos(responsable.correo, correo, rol, unidad, contrato, sensible)
+    }
+
+    fun guardarContacto(correo: String, celular: String, fijo: String, onResultado: (String?) -> Unit) =
+        operar(onResultado) { repository.actualizarContacto(correo, celular, fijo) }
+
+    fun solicitarDatos(nombre: String, rut: String, onResultado: (String?) -> Unit) =
+        operar(onResultado) { repository.solicitarDatos(nombre, rut) }
+
+    fun revisarDatos(id: String, estado: String, motivo: String, onResultado: (String?) -> Unit) =
+        operar(onResultado) { repository.revisarDatos(id, estado, motivo) }
+
+    private fun operar(onResultado: (String?) -> Unit, accion: () -> String?) {
+        if (_estado.value.procesando) return
+        _estado.update { it.copy(procesando = true) }
+        viewModelScope.launch {
+            val error = withContext(Dispatchers.IO) {
+                runCatching(accion).getOrElse { it.message ?: "No se pudo guardar el cambio." }
+            }
+            _estado.update { it.copy(procesando = false, usuario = repository.sesionActual()) }
+            if (error == null && _estado.value.usuario?.rol == RolDemo.ADMINISTRADOR) actualizarCuentasAdmin()
+            onResultado(error)
+        }
+    }
+
+    fun registrar(
+        datos: DatosRegistroUsuario, clave: String, confirmacion: String,
+        configurar: Boolean, onCreada: () -> Unit
+    ) {
         if (_estado.value.procesando) return
         val errores = mutableMapOf<String, String>()
+        if (!configurar && datos.rol.necesitaUnidad() && datos.unidad.isBlank())
+            errores["unidad"] = "Indica la unidad asignada."
         if (datos.nombres.trim().length < 2) errores["nombres"] = "Ingresa tu nombre o nombres."
         if (datos.apellidoPaterno.isBlank()) errores["apellidoPaterno"] = "El apellido paterno es obligatorio."
         if (datos.apellidoMaterno.isBlank()) errores["apellidoMaterno"] = "El apellido materno es obligatorio."
@@ -143,15 +183,19 @@ class AuthViewModel(private val repository: AuthRepository) : ViewModel() {
 
         _estado.update { it.copy(procesando = true) }
         viewModelScope.launch {
-            val error = withContext(Dispatchers.Default) { repository.registrar(datos, clave) }
+            val error = withContext(Dispatchers.Default) { repository.registrar(datos, clave, configurar) }
             val erroresTelefono = when (error) {
                 AuthRepository.ERROR_CELULAR_DUPLICADO -> mapOf("celular" to error)
                 AuthRepository.ERROR_FIJO_DUPLICADO -> mapOf("fijo" to error)
                 else -> emptyMap()
             }
             _estado.update {
-                it.copy(procesando = false, usuario = if (error == null) repository.sesionActual() else null,
+                it.copy(procesando = false, usuario = repository.sesionActual(),
                     mensaje = error, erroresRegistro = erroresTelefono)
+            }
+            if (error == null) {
+                actualizarCuentasAdmin()
+                onCreada()
             }
         }
     }

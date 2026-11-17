@@ -31,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -49,6 +50,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cl.duoc.cmqsalud.data.AlcanceDocumental
+import cl.duoc.cmqsalud.data.RolDemo
 import cl.duoc.cmqsalud.model.Documento
 import cl.duoc.cmqsalud.model.FiltrosDocumentos
 import cl.duoc.cmqsalud.model.ReglasRevision
@@ -62,13 +65,16 @@ import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
 fun HomeScreen(
     viewModel: DocumentoViewModel,
     nombreUsuario: String,
-    esAdministrador: Boolean,
+    rol: RolDemo,
     onCerrarSesion: () -> Unit,
     onAbrirAdmin: (() -> Unit)? = null,
     onAbrirDocumentos: () -> Unit,
+    onAbrirSolicitudes: () -> Unit,
+    avisosNuevos: Int = 0,
+    onAbrirPapelera: (() -> Unit)? = null,
     onVerDetalle: (Int) -> Unit
 ) {
-    val documentos by viewModel.documentos.collectAsStateWithLifecycle()
+    val documentos by viewModel.documentos.collectAsStateWithLifecycle(initialValue = emptyList())
     val resumen = FiltrosDocumentos.resumen(documentos)
     val recientes = FiltrosDocumentos.filtrar(documentos, "").take(3)
     val primerNombre = nombreUsuario.trim().substringBefore(' ').ifBlank { "usuario/a" }
@@ -103,7 +109,7 @@ fun HomeScreen(
                                     style = MaterialTheme.typography.headlineSmall,
                                     fontWeight = FontWeight.Bold, maxLines = 1,
                                     overflow = TextOverflow.Ellipsis)
-                                Text(if (esAdministrador) "Administrador" else "Funcionario",
+                                Text(rol.etiqueta,
                                     color = Color.White.copy(alpha = 0.86f),
                                     style = MaterialTheme.typography.bodyMedium)
                             }
@@ -123,6 +129,16 @@ fun HomeScreen(
                 }
             }
             item {
+                Column(Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = onAbrirSolicitudes, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (avisosNuevos > 0) "Seguimiento y avisos ($avisosNuevos)" else "Seguimiento y avisos")
+                    }
+                    onAbrirPapelera?.let {
+                        TextButton(onClick = it, modifier = Modifier.fillMaxWidth()) { Text("Papelera documental") }
+                    }
+                }
+            }
+            if (rol != RolDemo.ADMINISTRADOR) item {
                 Column(Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Tu panel", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -137,7 +153,7 @@ fun HomeScreen(
             }
             // El acceso a documentos, el registro y el perfil ya se encuentran en la barra inferior.
             // Evitamos duplicar destinos en Inicio y destacamos solo la gestión del administrador.
-            if (esAdministrador) onAbrirAdmin?.let { abrirAdministracion ->
+            onAbrirAdmin?.let { abrirAdministracion ->
                 item {
                     Column(
                         modifier = Modifier.padding(horizontal = 18.dp),
@@ -182,7 +198,7 @@ fun HomeScreen(
                                         style = MaterialTheme.typography.titleMedium
                                     )
                                     Text(
-                                        "Cuentas, auditoría y papelera",
+                                        "Cuentas, permisos y auditoría",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer
                                     )
@@ -198,7 +214,7 @@ fun HomeScreen(
                     }
                 }
             }
-            item {
+            if (rol != RolDemo.ADMINISTRADOR) item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically) {
@@ -211,17 +227,17 @@ fun HomeScreen(
                     }
                 }
             }
-            if (recientes.isEmpty()) {
+            if (rol != RolDemo.ADMINISTRADOR && recientes.isEmpty()) {
                 item {
                     Card(Modifier.fillMaxWidth().padding(horizontal = 18.dp)) {
                         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Text("Aún no hay documentos registrados.")
-                            Text("Usa «Nuevo documento» para comenzar.",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (rol != RolDemo.JEFATURA)
+                                Text("Usa «Nuevo» para comenzar.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
-            } else {
+            } else if (rol != RolDemo.ADMINISTRADOR) {
                 items(recientes, key = { it.id }) { documento ->
                     Box(Modifier.padding(horizontal = 18.dp)) {
                         DocumentoCard(documento, onClick = { onVerDetalle(documento.id) })
@@ -229,7 +245,7 @@ fun HomeScreen(
                 }
             }
             item {
-                Text("Datos ficticios almacenados localmente. La revisión documental es una propuesta pendiente de validación.",
+                Text("Datos ficticios. Acceso y revisión de documentos según tu perfil.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 20.dp))
@@ -242,11 +258,11 @@ fun HomeScreen(
 @Composable
 fun DocumentosScreen(
     viewModel: DocumentoViewModel,
-    onNuevoDocumento: () -> Unit,
+    onNuevoDocumento: (() -> Unit)?,
     onCerrarSesion: () -> Unit,
     onVerDetalle: (Int) -> Unit
 ) {
-    val documentos by viewModel.documentos.collectAsStateWithLifecycle()
+    val documentos by viewModel.documentos.collectAsStateWithLifecycle(initialValue = emptyList())
     var busqueda by rememberSaveable { mutableStateOf("") }
     var filtroEstado by rememberSaveable { mutableStateOf(FiltrosDocumentos.TODOS) }
     var filtroTipo by rememberSaveable { mutableStateOf(FiltrosDocumentos.TODOS) }
@@ -263,7 +279,7 @@ fun DocumentosScreen(
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Mis documentos", style = MaterialTheme.typography.headlineSmall,
+                        Text("Documentos", style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold)
                         Text("Consulta y administra tus registros",
                             style = MaterialTheme.typography.bodySmall,
@@ -308,14 +324,14 @@ fun DocumentosScreen(
                     Text("Tipo", style = MaterialTheme.typography.labelLarge)
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("Todos", "Contrato", "Certificado", "Permiso").forEach { tipo ->
+                        (listOf(FiltrosDocumentos.TODOS) + AlcanceDocumental.tipos).forEach { tipo ->
                             FilterChip(selected = filtroTipo == tipo, onClick = { filtroTipo = tipo },
                                 label = { Text(tipo) })
                         }
                     }
                 }
             }
-            item {
+            if (onNuevoDocumento != null) item {
                 Card(
                     onClick = onNuevoDocumento,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),

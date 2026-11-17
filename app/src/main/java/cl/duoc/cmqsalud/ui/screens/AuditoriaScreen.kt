@@ -55,12 +55,12 @@ import java.util.Date
 import java.util.Locale
 
 @Composable
-fun AuditoriaScreen(viewModel: DocumentoViewModel, onVolver: () -> Unit) {
-    val eventos by viewModel.historialGlobal.collectAsStateWithLifecycle()
-    val eliminados by viewModel.papelera.collectAsStateWithLifecycle()
+fun AuditoriaScreen(viewModel: DocumentoViewModel, onVolver: () -> Unit, mostrarPapelera: Boolean = false) {
+    val eventos by viewModel.historialGlobal.collectAsStateWithLifecycle(initialValue = emptyList())
+    val eliminados by viewModel.papelera.collectAsStateWithLifecycle(initialValue = emptyList())
     var filtro by rememberSaveable { mutableStateOf("TODOS") }
     var busqueda by rememberSaveable { mutableStateOf("") }
-    var pestana by rememberSaveable { mutableStateOf(0) } // 0: actividad, 1: papelera
+    val pestana = if (mostrarPapelera) 1 else 0
     var confirmarRestauracion by remember { mutableStateOf<Int?>(null) }
     var confirmarBorrado by remember { mutableStateOf<Int?>(null) }
     var operando by remember { mutableStateOf(false) }
@@ -75,13 +75,8 @@ fun AuditoriaScreen(viewModel: DocumentoViewModel, onVolver: () -> Unit) {
 
     Scaffold(topBar = {
         Column {
-            AdminPanelHeader("Auditoría documental", "Actividad y papelera · Solo administradores", onVolver)
-            TabRow(selectedTabIndex = pestana) {
-                Tab(selected = pestana == 0, onClick = { pestana = 0 },
-                    text = { Text("Actividad (${eventos.size})") })
-                Tab(selected = pestana == 1, onClick = { pestana = 1 },
-                    text = { Text("Papelera (${eliminados.size})") })
-            }
+            if (mostrarPapelera) AdminPanelHeader("Papelera documental", "Recursos Humanos", onVolver)
+            else AdminPanelHeader("Auditoría operativa", "Administración del sistema", onVolver)
         }
     }) { inner ->
         LazyColumn(
@@ -131,7 +126,7 @@ fun AuditoriaScreen(viewModel: DocumentoViewModel, onVolver: () -> Unit) {
                 item {
                     Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("TODOS", "CREACIÓN", "EDICIÓN", "REVISIÓN", "ELIMINACIÓN",
+                        listOf("TODOS", "CREACIÓN", "SOLICITUD", "REENVÍO", "REVISIÓN", "ELIMINACIÓN",
                             "RESTAURACIÓN", "PURGA AUTOMÁTICA", "PURGA MANUAL")
                             .forEach { opcion ->
                                 FilterChip(
@@ -171,7 +166,7 @@ fun AuditoriaScreen(viewModel: DocumentoViewModel, onVolver: () -> Unit) {
                     Surface(color = MaterialTheme.colorScheme.primaryContainer,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.padding(top = 8.dp)) {
-                        Text("Los documentos permanecen hasta 20 días. La limpieza automática puede ejecutarse después del plazo si Android retrasa las tareas.",
+                        Text("La retención de 20 días se aplica a documentos pendientes sin historial de cambios.",
                             modifier = Modifier.padding(12.dp),
                             style = MaterialTheme.typography.bodySmall)
                     }

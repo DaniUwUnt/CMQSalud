@@ -4,15 +4,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cl.duoc.cmqsalud.data.DocumentoRepository
 import cl.duoc.cmqsalud.model.Documento
+import cl.duoc.cmqsalud.model.CambioDocumento
 import cl.duoc.cmqsalud.model.DocumentoFormErrors
 import cl.duoc.cmqsalud.model.DocumentoFormUiState
-import cl.duoc.cmqsalud.model.EventoAuditoriaDocumento
 import cl.duoc.cmqsalud.model.ReglasRevision
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -20,11 +18,14 @@ class DocumentoViewModel(private val repository: DocumentoRepository) : ViewMode
     private val _formState = MutableStateFlow(DocumentoFormUiState())
     val formState: StateFlow<DocumentoFormUiState> = _formState.asStateFlow()
 
-    val documentos: StateFlow<List<Documento>> = repository.observarTodos().stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = emptyList()
-    )
+    val documentos = repository.observarTodos()
+    val seguimiento = repository.observarSeguimiento()
+    val resultadosIniciales = repository.observarResultadosIniciales()
+    val titularesDeCarga get() = repository.titularesDeCarga()
+    val tiposDeCarga get() = repository.tiposDeCarga()
+    fun puedeSolicitar(documento: Documento) = repository.puedeSolicitar(documento)
+    fun puedeRevisar(documento: Documento) = repository.puedeRevisar(documento)
+    fun puedeRetirar(documento: Documento) = repository.puedeRetirar(documento)
 
     fun onNombreChange(valor: String) = _formState.update {
         it.copy(nombre = valor, errores = it.errores.copy(nombre = null), guardadoExitoso = false)
@@ -34,8 +35,9 @@ class DocumentoViewModel(private val repository: DocumentoRepository) : ViewMode
         it.copy(descripcion = valor.take(500), guardadoExitoso = false)
     }
 
-    fun onFuncionarioChange(valor: String) = _formState.update {
-        it.copy(funcionario = valor, errores = it.errores.copy(funcionario = null), guardadoExitoso = false)
+    fun onTitularChange(id: String) = _formState.update {
+        val titular = titularesDeCarga.firstOrNull { candidato -> candidato.id == id }
+        it.copy(titularId = titular?.id, funcionario = titular?.nombre.orEmpty(), errores = it.errores.copy(funcionario = null), guardadoExitoso = false)
     }
 
     fun onTipoChange(valor: String) = _formState.update {
@@ -47,20 +49,26 @@ class DocumentoViewModel(private val repository: DocumentoRepository) : ViewMode
     }
 
     fun prepararNuevoRegistro() {
-        _formState.value = DocumentoFormUiState()
+        val titular = titularesDeCarga.singleOrNull()
+        _formState.value = DocumentoFormUiState(titularId = titular?.id, funcionario = titular?.nombre.orEmpty(),
+            tipo = tiposDeCarga.singleOrNull().orEmpty())
     }
 
-    fun prepararEdicion(documento: Documento) {
+    fun prepararEdicion(documento: Documento, reenvio: CambioDocumento? = null) {
+        val propuesta = reenvio?.propuesta
         _formState.value = DocumentoFormUiState(
             editarId = documento.id,
             fechaOriginal = documento.fechaCarga,
-            nombre = documento.nombre,
-            descripcion = documento.descripcion,
+            fechaVersion = documento.fechaModificacion,
+            titularId = documento.titularId ?: reenvio?.titularPropuestoId,
+            reenvioId = reenvio?.id,
+            nombre = propuesta?.nombre ?: documento.nombre,
+            descripcion = propuesta?.descripcion ?: documento.descripcion,
             funcionario = documento.funcionario,
             tipo = documento.tipo,
             estado = documento.estado,
-            adjuntoUri = documento.adjuntoUri,
-            adjuntoNombre = documento.adjuntoNombre
+            adjuntoUri = if (propuesta != null) propuesta.adjuntoUri else documento.adjuntoUri,
+            adjuntoNombre = if (propuesta != null) propuesta.adjuntoNombre else documento.adjuntoNombre
         )
     }
 
@@ -83,12 +91,14 @@ class DocumentoViewModel(private val repository: DocumentoRepository) : ViewMode
                     estado = actual.estado,
                     adjuntoUri = actual.adjuntoUri,
                     adjuntoNombre = actual.adjuntoNombre,
-                    fechaCarga = actual.fechaOriginal ?: System.currentTimeMillis()
+                    fechaCarga = actual.fechaOriginal ?: System.currentTimeMillis(),
+                    fechaModificacion = actual.fechaVersion ?: 0,
+                    titularId = actual.titularId
                 )
                 val idGuardado = if (actual.editarId == null) {
                     repository.guardar(documento).toInt()
                 } else {
-                    if (!repository.actualizar(documento)) error("El documento ya no existe")
+                    if (!repository.actualizar(documento, actual.reenvioId)) error("El documento ya no existe")
                     actual.editarId
                 }
                 _formState.update {
@@ -99,22 +109,24 @@ class DocumentoViewModel(private val repository: DocumentoRepository) : ViewMode
                         guardadoExitoso = true
                     )
                 }
-            } catch (_: Exception) {
-                _formState.update {
-                    it.copy(guardando = false, errorGuardado = "No se pudieron guardar los datos. Intenta nuevamente.")
-                }
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                val mensaje = if (error is IllegalStateException || error is IllegalArgumentException)
+                    error.message else null
+                _formState.update { it.copy(guardando = false,
+                    errorGuardado = mensaje ?: "No se pudieron guardar los datos. Intenta nuevamente.") }
             }
         }
     }
 
-    fun revisarDocumento(id: Int, nuevoEstado: String, observacion: String, onResultado: (String?) -> Unit) {
+    fun revisarDocumento(id: Int, cambioId: Long?, nuevoEstado: String, observacion: String, onResultado: (String?) -> Unit) {
         val error = ReglasRevision.errorRevision(nuevoEstado, observacion)
         if (error != null) {
             onResultado(error)
             return
         }
         viewModelScope.launch {
-            val resultado = runCatching { repository.revisar(id, nuevoEstado, observacion) }
+            val resultado = runCatching { repository.revisar(id, cambioId, nuevoEstado, observacion) }
             onResultado(
                 resultado.fold(
                     onSuccess = { if (it) null else "No se pudo revisar el documento." },
@@ -126,12 +138,9 @@ class DocumentoViewModel(private val repository: DocumentoRepository) : ViewMode
 
     fun documentoPorId(id: Int) = repository.observarPorId(id)
     fun historialPorDocumento(id: Int) = repository.observarHistorial(id)
-    val historialGlobal = repository.observarAuditoriaGlobal().stateIn(
-        viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList()
-    )
-    val papelera = repository.observarPapelera().stateIn(
-        viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList()
-    )
+    fun cambiosPorDocumento(id: Int) = repository.observarCambios(id)
+    val historialGlobal = repository.observarAuditoriaGlobal()
+    val papelera = repository.observarPapelera()
 
     fun restaurarDocumento(id: Int, onResultado: (Boolean) -> Unit) {
         viewModelScope.launch {
@@ -161,7 +170,7 @@ class DocumentoViewModel(private val repository: DocumentoRepository) : ViewMode
             state.nombre.trim().length < 3 -> "Ingrese al menos 3 caracteres"
             else -> null
         },
-        funcionario = if (state.funcionario.isBlank()) "Debe indicar el funcionario asociado" else null,
+        funcionario = if (state.titularId == null) "Selecciona al funcionario asociado." else null,
         tipo = if (state.tipo.isBlank()) "Debe seleccionar un tipo de documento" else null
     )
 }

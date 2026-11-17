@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -50,6 +51,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cl.duoc.cmqsalud.data.DatosRegistroUsuario
+import cl.duoc.cmqsalud.data.RolDemo
+import cl.duoc.cmqsalud.data.ContratoDemo
+import cl.duoc.cmqsalud.data.admiteDatosSensibles
+import cl.duoc.cmqsalud.data.necesitaUnidad
+import androidx.compose.material3.Checkbox
 import cl.duoc.cmqsalud.model.ValidacionRut
 import cl.duoc.cmqsalud.ui.theme.CMQAzulProfundo
 import cl.duoc.cmqsalud.ui.theme.CMQTurquesa
@@ -96,11 +102,12 @@ fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit) {
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         ClaveUnicaPropuesta()
-        Text("¿Aún no tienes cuenta de prueba?", style = MaterialTheme.typography.bodyMedium)
-        OutlinedButton(
-            onClick = { viewModel.limpiarErrores(); onIrRegistro() },
-            modifier = Modifier.fillMaxWidth()
-        ) { Text("Crear cuenta") }
+        Text("Las cuentas las habilita el administrador designado por RR. HH.",
+            style = MaterialTheme.typography.bodyMedium)
+        if (viewModel.requiereConfiguracion()) {
+            OutlinedButton(onClick = { viewModel.limpiarErrores(); onIrRegistro() },
+                modifier = Modifier.fillMaxWidth()) { Text("Configurar administración del piloto") }
+        }
     }
 
     if (mostrarDialogoRecuperacion) {
@@ -122,7 +129,7 @@ fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit) {
 }
 
 @Composable
-fun RegistroUsuarioScreen(viewModel: AuthViewModel, onVolver: () -> Unit) {
+fun RegistroUsuarioScreen(viewModel: AuthViewModel, configurar: Boolean, onVolver: () -> Unit) {
     val estado by viewModel.estado.collectAsStateWithLifecycle()
     var nombres by rememberSaveable { mutableStateOf("") }
     var apellidoPaterno by rememberSaveable { mutableStateOf("") }
@@ -135,10 +142,14 @@ fun RegistroUsuarioScreen(viewModel: AuthViewModel, onVolver: () -> Unit) {
     var comuna by rememberSaveable { mutableStateOf("") }
     var clave by rememberSaveable { mutableStateOf("") }
     var confirmacion by rememberSaveable { mutableStateOf("") }
+    var permisos by remember { mutableStateOf(PermisosCuenta(
+        rol = if (configurar) RolDemo.ADMINISTRADOR else RolDemo.FUNCIONARIO
+    )) }
     val errores = estado.erroresRegistro
     val limpiar = { viewModel.limpiarErrores() }
 
-    AuthScaffold(titulo = "Registro de usuario", subtitulo = "Datos ficticios · Piloto académico") {
+    AuthScaffold(titulo = if (configurar) "Administración inicial" else "Crear cuenta",
+        subtitulo = "Datos ficticios · Piloto académico") {
         Text("Identificación", style = MaterialTheme.typography.titleMedium)
         CampoAcceso(nombres, { nombres = it; limpiar() }, "Nombre(s) *", errores["nombres"])
         CampoAcceso(apellidoPaterno, { apellidoPaterno = it; limpiar() }, "Apellido paterno *", errores["apellidoPaterno"])
@@ -189,12 +200,10 @@ fun RegistroUsuarioScreen(viewModel: AuthViewModel, onVolver: () -> Unit) {
         Text("Acceso y rol", style = MaterialTheme.typography.titleMedium)
         CampoAcceso(clave, { clave = it; limpiar() }, "Contraseña *", errores["clave"], contrasena = true)
         CampoAcceso(confirmacion, { confirmacion = it; limpiar() }, "Confirmar contraseña *", errores["confirmacion"], contrasena = true)
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text("Rol: Funcionario (asignación automática)", style = MaterialTheme.typography.titleSmall)
-                Text("Solo un administrador puede cambiar los roles. La primera cuenta registrada en un piloto nuevo recibe el rol administrador inicial.",
-                    style = MaterialTheme.typography.bodySmall)
-            }
+        if (configurar) {
+            Text("Configura la cuenta del administrador designado por RR. HH. para este piloto.")
+        } else {
+            CamposPermisos(permisos, errores["unidad"]) { permisos = it; limpiar() }
         }
         Text("* Obligatorio. Solo datos de prueba: no registres RUT ni teléfonos reales.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -203,17 +212,46 @@ fun RegistroUsuarioScreen(viewModel: AuthViewModel, onVolver: () -> Unit) {
             onClick = {
                 viewModel.registrar(
                     DatosRegistroUsuario(nombres, apellidoPaterno, apellidoMaterno, rut, correo,
-                        "+569$celular", fijo, region, comuna), clave, confirmacion
+                        "+569$celular", fijo, region, comuna, permisos.rol, permisos.unidad,
+                        permisos.contrato, permisos.sensible), clave, confirmacion, configurar,
+                    onCreada = { if (!configurar) onVolver() }
                 )
             },
             enabled = !estado.procesando,
             modifier = Modifier.fillMaxWidth().height(50.dp)
         ) {
             if (estado.procesando) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
-            else Text("Crear cuenta y entrar")
+            else Text(if (configurar) "Configurar cuenta" else "Crear y habilitar cuenta")
         }
         TextButton(onClick = { limpiar(); onVolver() }) {
-            Text("Ya tengo cuenta · Volver al ingreso")
+            Text("Volver")
+        }
+    }
+}
+
+data class PermisosCuenta(
+    val rol: RolDemo = RolDemo.FUNCIONARIO,
+    val unidad: String = "",
+    val contrato: ContratoDemo = ContratoDemo.INDEFINIDO,
+    val sensible: Boolean = false
+)
+
+@Composable
+fun CamposPermisos(permiso: PermisosCuenta, error: String? = null, onCambio: (PermisosCuenta) -> Unit) {
+    SelectorUbicacion(permiso.rol.etiqueta, "Perfil", RolDemo.entries.map { it.etiqueta }, null,
+        onSeleccion = { etiqueta ->
+            val rol = RolDemo.entries.first { it.etiqueta == etiqueta }
+            onCambio(permiso.copy(rol = rol, sensible = permiso.sensible && rol.admiteDatosSensibles()))
+        })
+    if (permiso.rol.necesitaUnidad()) {
+        CampoAcceso(permiso.unidad, { onCambio(permiso.copy(unidad = it.take(80))) }, "Unidad asignada", error)
+    }
+    SelectorUbicacion(permiso.contrato.etiqueta, "Contrato", ContratoDemo.entries.map { it.etiqueta }, null,
+        onSeleccion = { etiqueta -> onCambio(permiso.copy(contrato = ContratoDemo.entries.first { it.etiqueta == etiqueta })) })
+    if (permiso.rol.admiteDatosSensibles()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = permiso.sensible, onCheckedChange = { onCambio(permiso.copy(sensible = it)) })
+            Text("Autorizar antecedentes sensibles")
         }
     }
 }

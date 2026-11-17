@@ -7,9 +7,14 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import cl.duoc.cmqsalud.model.Documento
+import cl.duoc.cmqsalud.model.CambioDocumento
 import cl.duoc.cmqsalud.model.EventoAuditoriaDocumento
 
-@Database(entities = [Documento::class, EventoAuditoriaDocumento::class], version = 5, exportSchema = false)
+@Database(
+    entities = [Documento::class, EventoAuditoriaDocumento::class, CambioDocumento::class],
+    version = 6,
+    exportSchema = false
+)
 abstract class CMQDatabase : RoomDatabase() {
     abstract fun documentoDao(): DocumentoDao
 
@@ -64,10 +69,44 @@ abstract class CMQDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE documentos ADD COLUMN titularId TEXT")
+                db.execSQL("ALTER TABLE documentos ADD COLUMN creadoPorId TEXT")
+                db.execSQL("""CREATE TABLE IF NOT EXISTS cambios_documento (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    documentoId INTEGER NOT NULL,
+                    titularPropuestoId TEXT,
+                    titularPropuestoNombre TEXT NOT NULL,
+                    solicitanteId TEXT NOT NULL,
+                    solicitanteNombre TEXT NOT NULL,
+                    solicitanteCorreo TEXT NOT NULL,
+                    fechaSolicitud INTEGER NOT NULL,
+                    anterior_nombre TEXT NOT NULL,
+                    anterior_descripcion TEXT NOT NULL,
+                    anterior_adjuntoUri TEXT,
+                    anterior_adjuntoNombre TEXT,
+                    propuesta_nombre TEXT NOT NULL,
+                    propuesta_descripcion TEXT NOT NULL,
+                    propuesta_adjuntoUri TEXT,
+                    propuesta_adjuntoNombre TEXT,
+                    campos TEXT NOT NULL,
+                    estado TEXT NOT NULL,
+                    revisorNombre TEXT,
+                    revisorCorreo TEXT,
+                    fechaRevision INTEGER,
+                    motivo TEXT NOT NULL,
+                    reenvioDe INTEGER
+                )""")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_cambios_documento_documentoId ON cambios_documento (documentoId)")
+            }
+        }
+
         fun getInstance(context: Context): CMQDatabase = INSTANCE ?: synchronized(this) {
             INSTANCE ?: Room.databaseBuilder(
                 context.applicationContext, CMQDatabase::class.java, "cmq_salud.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { INSTANCE = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .build().also { INSTANCE = it }
         }
     }
 }

@@ -11,6 +11,9 @@ data class DocumentoFormErrors(
 data class DocumentoFormUiState(
     val editarId: Int? = null,
     val fechaOriginal: Long? = null,
+    val fechaVersion: Long? = null,
+    val titularId: String? = null,
+    val reenvioId: Long? = null,
     val nombre: String = "",
     val descripcion: String = "",
     val funcionario: String = "",

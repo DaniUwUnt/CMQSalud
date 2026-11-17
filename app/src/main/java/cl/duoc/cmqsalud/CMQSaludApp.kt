@@ -3,6 +3,7 @@ package cl.duoc.cmqsalud
 import androidx.compose.runtime.Composable
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.navigation.compose.rememberNavController
 import cl.duoc.cmqsalud.navigation.AppNavigation
 import cl.duoc.cmqsalud.navigation.AuthNavigation
@@ -12,15 +13,15 @@ import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
 @Composable
 fun CMQSaludApp(viewModel: DocumentoViewModel, authViewModel: AuthViewModel) {
     val auth by authViewModel.estado.collectAsStateWithLifecycle()
-    if (auth.usuario == null) {
+    val usuario = auth.usuario
+    if (usuario == null) {
         AuthNavigation(viewModel = authViewModel)
-    } else {
+    } else key(usuario.id, usuario.rol) {
         val navController = rememberNavController()
         AppNavigation(
             navController = navController,
             viewModel = viewModel,
-            nombreUsuario = auth.usuario!!.nombre,
-            rolUsuario = auth.usuario!!.rol,
+            usuario = usuario,
             authViewModel = authViewModel,
             onCerrarSesion = authViewModel::cerrarSesion
         )

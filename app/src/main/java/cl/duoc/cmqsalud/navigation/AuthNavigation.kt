@@ -16,7 +16,7 @@ fun AuthNavigation(viewModel: AuthViewModel) {
             LoginScreen(viewModel = viewModel, onIrRegistro = { navController.navigate("registro_usuario") })
         }
         composable("registro_usuario") {
-            RegistroUsuarioScreen(viewModel = viewModel, onVolver = { navController.popBackStack() })
+            RegistroUsuarioScreen(viewModel = viewModel, configurar = true, onVolver = { navController.popBackStack() })
         }
     }
 }

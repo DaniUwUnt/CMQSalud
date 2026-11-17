@@ -13,8 +13,8 @@ android {
         applicationId = "cl.duoc.cmqsalud"
         minSdk = 26
         targetSdk = 35
-        versionCode = 19
-        versionName = "1.8.12-telefonos-unicos"
+        versionCode = 20
+        versionName = "1.9.0-vcm"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -26,6 +26,10 @@ android {
 
     kotlinOptions {
         jvmTarget = "17"
+    }
+
+    buildTypes {
+        getByName("debug") { applicationIdSuffix = ".vcm" }
     }
 
     buildFeatures {

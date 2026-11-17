@@ -1,0 +1,295 @@
+package cl.duoc.cmqsalud
+
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.pdf.PdfDocument
+import android.net.Uri
+import androidx.room.Room
+import androidx.sqlite.db.SupportSQLiteDatabase
+import androidx.sqlite.db.SupportSQLiteOpenHelper
+import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import cl.duoc.cmqsalud.data.AlcanceDocumental
+import cl.duoc.cmqsalud.data.AuthRepository
+import cl.duoc.cmqsalud.data.CMQDatabase
+import cl.duoc.cmqsalud.data.ContratoDemo
+import cl.duoc.cmqsalud.data.DatosRegistroUsuario
+import cl.duoc.cmqsalud.data.DocumentoRepository
+import cl.duoc.cmqsalud.data.RolDemo
+import cl.duoc.cmqsalud.model.Documento
+import cl.duoc.cmqsalud.model.ReglasRevision
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.util.UUID
+
+@RunWith(AndroidJUnit4::class)
+class Hito2InstrumentedTest {
+    private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test
+    fun cuentasYPertenenciaRestringenDocumentos() = enMemoria { auth, db, archivos ->
+        crearCuentas(auth)
+        val repo = DocumentoRepository(db, auth, archivos)
+        ingresar(auth, RRHH)
+        val titular = auth.titularesDisponibles().single { it.correo == MARTA }
+        val contrato = repo.guardar(documento("Contrato laboral", "Contrato", titular.id)).toInt()
+        val licencia = repo.guardar(documento("Diagnóstico reservado de prueba", AlcanceDocumental.LICENCIA, titular.id)
+            .copy(descripcion = "Contenido ficticio reservado")).toInt()
+        assertTrue(repo.revisar(contrato, null, ReglasRevision.APROBADO, ""))
+        ingresar(auth, MARTA)
+        assertEquals(setOf(contrato, licencia), repo.observarTodos().first().map { it.id }.toSet())
+        assertNotNull(auth.registrar(datos(8, "Otro", "otro@cmq.test", RolDemo.FUNCIONARIO, "Salud Norte"), CLAVE))
+        assertTrue(runCatching { repo.guardar(documento("Contrato propio", "Contrato", titular.id)) }.isFailure)
+        ingresar(auth, DIEGO)
+        assertTrue(repo.observarTodos().first().isEmpty())
+        assertNull(repo.observarPorId(contrato).first())
+        assertTrue(repo.observarHistorial(contrato).first().isEmpty())
+        assertTrue(runCatching { repo.actualizar(documento("Otro", "Contrato", titular.id).copy(id = contrato)) }.isFailure)
+        ingresar(auth, JEFATURA)
+        val resumenLicencia = requireNotNull(repo.observarPorId(licencia).first())
+        assertTrue(resumenLicencia.soloEstado)
+        assertEquals("Licencia médica", resumenLicencia.nombre)
+        assertEquals("", resumenLicencia.descripcion)
+        assertTrue(repo.observarHistorial(licencia).first().isEmpty())
+        assertTrue(runCatching { repo.revisar(licencia, null, ReglasRevision.APROBADO, "") }.isFailure)
+        ingresar(auth, GESTION)
+        assertNotNull(repo.observarPorId(contrato).first())
+        assertNull(repo.observarPorId(licencia).first())
+        ingresar(auth, SOPORTE)
+        assertTrue(repo.observarTodos().first().isEmpty())
+        assertNull(repo.observarPorId(licencia).first())
+        assertFalse(repo.observarAuditoriaGlobal().first().any { it.documentoNombre.contains("reservado") })
+        assertNull(auth.cambiarEstado(SOPORTE, MARTA, false))
+        auth.cerrarSesion()
+        assertNotNull(auth.iniciarSesion(MARTA, CLAVE))
+        assertNull(auth.sesionActual())
+    }
+
+    @Test
+    fun rf12ConservaVigenciaNotificaYRegistraReenvio() = enMemoria { auth, db, archivos ->
+        crearCuentas(auth)
+        val repo = DocumentoRepository(db, auth, archivos)
+        ingresar(auth, RRHH)
+        val titular = auth.titularesDisponibles().single { it.correo == MARTA }
+        val id = repo.guardar(documento("Contrato original", "Contrato", titular.id)).toInt()
+        assertTrue(repo.revisar(id, null, ReglasRevision.APROBADO, ""))
+        ingresar(auth, MARTA)
+        val vigente = requireNotNull(repo.observarPorId(id).first())
+        assertTrue(repo.actualizar(vigente.copy(nombre = "Contrato corregido")))
+        val borrador = repo.observarCambios(id).first().single()
+        assertEquals(vigente, repo.observarPorId(id).first())
+        assertTrue(runCatching { repo.actualizar(vigente.copy(nombre = "Otra corrección")) }.isFailure)
+        ingresar(auth, JEFATURA)
+        assertTrue(runCatching { repo.revisar(id, borrador.id, ReglasRevision.APROBADO, "") }.isFailure)
+        ingresar(auth, RRHH)
+        assertTrue(runCatching { repo.revisar(id, borrador.id, ReglasRevision.RECHAZADO, "") }.isFailure)
+        assertTrue(repo.revisar(id, borrador.id, ReglasRevision.RECHAZADO, "Falta respaldo"))
+        ingresar(auth, MARTA)
+        val aviso = repo.observarSeguimiento().first().single().cambio
+        assertEquals("Falta respaldo", aviso.motivo)
+        assertEquals(ReglasRevision.RECHAZADO, aviso.estado)
+        assertNotNull(aviso.fechaRevision)
+        assertEquals("Paula Rojas", aviso.revisorNombre)
+        assertEquals(vigente, repo.observarPorId(id).first())
+        assertTrue(repo.actualizar(vigente.copy(nombre = "Contrato con respaldo"), aviso.id))
+        val reenvio = repo.observarCambios(id).first().first()
+        assertEquals(aviso.id, reenvio.reenvioDe)
+        ingresar(auth, RRHH)
+        assertTrue(repo.revisar(id, reenvio.id, ReglasRevision.APROBADO, "Respaldo revisado"))
+        assertFalse(repo.revisar(id, null, ReglasRevision.RECHAZADO, "Ya resuelto"))
+        ingresar(auth, MARTA)
+        assertEquals("Contrato con respaldo", repo.observarPorId(id).first()?.nombre)
+        assertEquals("Contrato original", repo.observarCambios(id).first().first().anterior.nombre)
+        assertEquals(setOf(ReglasRevision.APROBADO, ReglasRevision.RECHAZADO),
+            repo.observarCambios(id).first().map { it.estado }.toSet())
+    }
+
+    @Test
+    fun contactoDirectoYDatosOficialesRevisadosMantienenTitular() = enMemoria { auth, db, archivos ->
+        crearCuentas(auth)
+        val repo = DocumentoRepository(db, auth, archivos)
+        ingresar(auth, RRHH)
+        val titular = auth.titularesDisponibles().single { it.correo == MARTA }
+        val id = repo.guardar(documento("Contrato para perfil", "Contrato", titular.id)).toInt()
+        ingresar(auth, MARTA)
+        val correoNuevo = "marta.actualizada@cmq.test"
+        assertNull(auth.actualizarContacto(correoNuevo, "+56980010777", ""))
+        assertEquals(correoNuevo, auth.sesionActual()?.correo)
+        assertEquals(titular.id, auth.sesionActual()?.id)
+        assertNotNull(repo.observarPorId(id).first())
+        assertNull(auth.solicitarDatos("Marta Vega Suárez", rut(51)))
+        assertEquals("Marta Vega", auth.sesionActual()?.nombre)
+        val solicitud = auth.solicitudesDatos().single()
+        ingresar(auth, DIEGO)
+        assertTrue(auth.solicitudesDatos().isEmpty())
+        assertNotNull(auth.revisarDatos(solicitud.id, ReglasRevision.APROBADO, ""))
+        ingresar(auth, RRHH)
+        assertNull(auth.revisarDatos(solicitud.id, ReglasRevision.RECHAZADO, "Falta respaldo"))
+        ingresar(auth, correoNuevo)
+        assertEquals("Marta Vega", auth.sesionActual()?.nombre)
+        assertEquals("Falta respaldo", auth.solicitudesDatos().single().motivo)
+        assertNull(auth.solicitarDatos("Marta Vega Suárez", rut(51)))
+        val reenvio = auth.solicitudesDatos().first()
+        ingresar(auth, RRHH)
+        assertNull(auth.revisarDatos(reenvio.id, ReglasRevision.APROBADO, ""))
+        ingresar(auth, correoNuevo)
+        assertEquals("Marta Vega Suárez", auth.sesionActual()?.nombre)
+        assertEquals("Marta Vega Suárez", repo.observarPorId(id).first()?.funcionario)
+        assertEquals(2, auth.solicitudesDatos().size)
+    }
+
+    @Test
+    fun migracionConservaDocumentoYAuditoriaSinAsignarTitular() {
+        val nombre = "migracion_${UUID.randomUUID()}.db"
+        try {
+            val configuracion = SupportSQLiteOpenHelper.Configuration.builder(context)
+                .name(nombre).callback(object : SupportSQLiteOpenHelper.Callback(5) {
+                    override fun onCreate(db: SupportSQLiteDatabase) {
+                        db.execSQL("""CREATE TABLE documentos (
+                          id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, nombre TEXT NOT NULL,
+                          descripcion TEXT NOT NULL DEFAULT '', tipo TEXT NOT NULL, funcionario TEXT NOT NULL,
+                          estado TEXT NOT NULL, adjuntoUri TEXT, adjuntoNombre TEXT, fechaCarga INTEGER NOT NULL,
+                          fechaModificacion INTEGER NOT NULL DEFAULT 0, deletedAt INTEGER,
+                          observacionRevision TEXT NOT NULL DEFAULT '', revisadoPor TEXT, fechaRevision INTEGER
+                        )""")
+                        db.execSQL("""CREATE TABLE auditoria_documentos (
+                          id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, documentoId INTEGER NOT NULL,
+                          documentoNombre TEXT NOT NULL, actorCorreo TEXT NOT NULL, actorNombre TEXT NOT NULL,
+                          accion TEXT NOT NULL, descripcion TEXT NOT NULL, fecha INTEGER NOT NULL
+                        )""")
+                        db.execSQL("CREATE INDEX index_auditoria_documentos_documentoId ON auditoria_documentos (documentoId)")
+                        db.execSQL("""INSERT INTO documentos (id,nombre,tipo,funcionario,estado,fechaCarga,fechaModificacion)
+                            VALUES (1,'Contrato anterior','Contrato','Nombre histórico','Aprobado',1,2)""")
+                        db.execSQL("""INSERT INTO auditoria_documentos (documentoId,documentoNombre,actorCorreo,
+                            actorNombre,accion,descripcion,fecha)
+                            VALUES (1,'Contrato anterior','anterior@cmq.test','Archivo','CREACIÓN','Registro previo',1)""")
+                    }
+                    override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+                }).build()
+            FrameworkSQLiteOpenHelperFactory().create(configuracion).use { it.writableDatabase }
+            val db = Room.databaseBuilder(context, CMQDatabase::class.java, nombre)
+                .addMigrations(CMQDatabase.MIGRATION_5_6).build()
+            try {
+                    runBlocking {
+                        val contrato = requireNotNull(db.documentoDao().buscarPorId(1))
+                        assertEquals("Contrato anterior", contrato.nombre)
+                        assertEquals(2L, contrato.fechaModificacion)
+                        assertNull(contrato.titularId)
+                        assertEquals(1, db.documentoDao().observarHistorial(1).first().size)
+                        assertTrue(db.documentoDao().observarCambiosDocumento(1).first().isEmpty())
+                    }
+            } finally { db.close() }
+        } finally { context.deleteDatabase(nombre) }
+    }
+
+    @Test
+    fun prepararEscenarioVideo() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("cmqDemo") == "si")
+        val auth = AuthRepository(context)
+        check(auth.requiereConfiguracion()) { "Usa una instalación VcM de ensayo vacía." }
+        runBlocking {
+            crearCuentas(auth)
+            val repo = DocumentoRepository(CMQDatabase.getInstance(context), auth, context)
+            ingresar(auth, RRHH)
+            val titulares = auth.titularesDisponibles().associateBy { it.correo }
+            val marta = titulares.getValue(MARTA).id
+            val pdf = pdfDemostracion()
+            val contrato = repo.guardar(documento("Contrato laboral", "Contrato", marta).copy(
+                descripcion = "Folio ficticio 042. Jornada vigente: 30 horas semanales.",
+                adjuntoUri = Uri.fromFile(pdf).toString(), adjuntoNombre = "Contrato_demo_042.pdf"
+            )).toInt()
+            assertTrue(repo.revisar(contrato, null, ReglasRevision.APROBADO, "Vigente"))
+            val certificado = repo.guardar(documento("Certificado laboral", "Certificado", marta)).toInt()
+            assertTrue(repo.revisar(certificado, null, ReglasRevision.APROBADO, ""))
+            repo.guardar(documento("Permiso de capacitación", AlcanceDocumental.PERMISO, marta))
+            repo.guardar(documento("Documento de otra unidad", "Contrato", titulares.getValue(DIEGO).id))
+            ingresar(auth, SOPORTE)
+        }
+    }
+
+    private fun pdfDemostracion(): File {
+        val archivo = File(context.filesDir, "adjunto_demo_contrato.pdf")
+        val pdf = PdfDocument()
+        try {
+            val pagina = pdf.startPage(PdfDocument.PageInfo.Builder(580, 740, 1).create())
+            val pintura = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(18, 54, 72); textSize = 28f }
+            pagina.canvas.drawText("Contrato laboral de demostración", 44f, 92f, pintura)
+            pintura.textSize = 17f
+            listOf(
+                "Folio ficticio 042",
+                "Funcionaria de prueba: Marta Vega",
+                "Jornada vigente: 30 horas semanales",
+                "Ejemplo académico. Sin datos personales reales."
+            ).forEachIndexed { i, linea -> pagina.canvas.drawText(linea, 44f, 156f + i * 27f, pintura) }
+            pdf.finishPage(pagina)
+            archivo.outputStream().use(pdf::writeTo)
+        } finally { pdf.close() }
+        return archivo
+    }
+
+    private fun enMemoria(test: suspend (AuthRepository, CMQDatabase, Context) -> Unit) {
+        val identificador = "hito2_test_${UUID.randomUUID()}"
+        val env = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String?, mode: Int) =
+                baseContext.getSharedPreferences(identificador, mode)
+        }
+        try {
+            val db = Room.inMemoryDatabaseBuilder(context, CMQDatabase::class.java).build()
+            try {
+                runBlocking { test(AuthRepository(env), db, env) }
+            } finally { db.close() }
+        } finally { context.deleteSharedPreferences(identificador) }
+    }
+
+    private fun crearCuentas(auth: AuthRepository) {
+        val admin = datos(1, "Isabel", SOPORTE, RolDemo.ADMINISTRADOR, "")
+        assertNull(auth.registrar(admin, CLAVE, configurar = true))
+        assertNotNull(auth.registrar(admin, CLAVE, configurar = true))
+        assertNull(auth.registrar(datos(2, "Paula", RRHH, RolDemo.RECURSOS_HUMANOS, "")
+            .copy(apellidoPaterno = "Rojas", accesoSensible = true), CLAVE))
+        assertNull(auth.registrar(datos(3, "Marta", MARTA, RolDemo.FUNCIONARIO, "Salud Norte")
+            .copy(apellidoPaterno = "Vega"), CLAVE))
+        assertNull(auth.registrar(datos(4, "Diego", DIEGO, RolDemo.FUNCIONARIO, "Salud Sur"), CLAVE))
+        assertNull(auth.registrar(datos(5, "Camila", JEFATURA, RolDemo.JEFATURA, "Salud Norte"), CLAVE))
+        assertNull(auth.registrar(datos(6, "Laura", GESTION, RolDemo.ADMINISTRATIVO, "Salud Norte"), CLAVE))
+        assertEquals(SOPORTE, auth.sesionActual()?.correo)
+    }
+
+    private fun datos(n: Int, nombre: String, correo: String, rol: RolDemo, unidad: String) =
+        DatosRegistroUsuario(nombre, "Soto", "Ficticio", rut(n), correo, "+56980010${n.toString().padStart(3,'0')}",
+            "", "Valparaíso", "Quilpué", rol, unidad, ContratoDemo.INDEFINIDO)
+
+    private fun ingresar(auth: AuthRepository, correo: String) {
+        auth.cerrarSesion()
+        assertNull(auth.iniciarSesion(correo, CLAVE))
+    }
+
+    private fun documento(nombre: String, tipo: String, titular: String) =
+        Documento(nombre = nombre, tipo = tipo, funcionario = "", titularId = titular)
+
+    private fun rut(n: Int): String {
+        val base = (19_000_000 + n).toString()
+        val suma = base.reversed().mapIndexed { i, c -> c.digitToInt() * (2 + i % 6) }.sum()
+        val verificador = when (val resto = 11 - suma % 11) { 11 -> "0"; 10 -> "K"; else -> resto.toString() }
+        return "$base-$verificador"
+    }
+
+    private companion object {
+        const val SOPORTE = "soporte@cmq.test"
+        const val RRHH = "personas@cmq.test"
+        const val MARTA = "marta@cmq.test"
+        const val DIEGO = "diego@cmq.test"
+        const val JEFATURA = "jefatura@cmq.test"
+        const val GESTION = "gestion@cmq.test"
+        const val CLAVE = "Ensayo2026"
+    }
+}

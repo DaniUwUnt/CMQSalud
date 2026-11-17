@@ -47,6 +47,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cl.duoc.cmqsalud.data.CuentaAdministrable
+import androidx.compose.material3.Button
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import cl.duoc.cmqsalud.data.RolDemo
 import cl.duoc.cmqsalud.ui.components.AdminPanelHeader
 import cl.duoc.cmqsalud.viewmodel.AccionAdmin
@@ -58,12 +61,14 @@ import java.util.Locale
 private data class ConfirmacionAdmin(val cuenta: CuentaAdministrable, val accion: AccionAdmin)
 
 @Composable
-fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrirAuditoria: () -> Unit) {
+fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrirAuditoria: () -> Unit, onCrearCuenta: () -> Unit) {
     val autenticacion by viewModel.estado.collectAsStateWithLifecycle()
     val admin by viewModel.administracion.collectAsStateWithLifecycle()
     var busqueda by rememberSaveable { mutableStateOf("") }
     var verActividad by rememberSaveable { mutableStateOf(false) }
     var confirmacion by remember { mutableStateOf<ConfirmacionAdmin?>(null) }
+
+    var editarPermisos by remember { mutableStateOf<CuentaAdministrable?>(null) }
 
     LaunchedEffect(autenticacion.usuario?.correo) { viewModel.actualizarCuentasAdmin() }
     val correoActual = autenticacion.usuario?.correo
@@ -100,8 +105,8 @@ fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrir
                         Icon(Icons.Outlined.Shield, contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary)
                         Column(Modifier.weight(1f)) {
-                            Text("Auditoría y papelera", style = MaterialTheme.typography.titleMedium)
-                            Text("Actividad de documentos y restauraciones",
+                            Text("Auditoría operativa", style = MaterialTheme.typography.titleMedium)
+                            Text("Actividad y responsables",
                                 style = MaterialTheme.typography.bodySmall)
                         }
                         Icon(Icons.Outlined.ChevronRight, contentDescription = null)
@@ -109,6 +114,7 @@ fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrir
                 }
             }
             item {
+                Button(onClick = onCrearCuenta, modifier = Modifier.fillMaxWidth()) { Text("Crear cuenta") }
                 Text("Usuarios registrados", style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold)
                 Text("Busca una cuenta y abre sus opciones solo cuando necesites administrarla.",
@@ -156,7 +162,8 @@ fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrir
                     cuenta = cuenta,
                     esPropia = cuenta.correo == correoActual,
                     procesando = admin.procesando,
-                    onAccion = { confirmacion = ConfirmacionAdmin(cuenta, it) }
+                    onAccion = { confirmacion = ConfirmacionAdmin(cuenta, it) },
+                    onEditarPermisos = { editarPermisos = cuenta }
                 )
             }
             item {
@@ -194,23 +201,45 @@ fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrir
             onDismissRequest = { confirmacion = null },
             title = { Text(tituloAccion(pendiente.accion)) },
             text = {
-                Text("Cuenta: ${pendiente.cuenta.nombre} (${pendiente.cuenta.correo}). " +
-                    if (pendiente.accion == AccionAdmin.ELIMINAR)
-                        "Esta eliminación no se puede deshacer. Los documentos del piloto permanecerán guardados."
-                    else "¿Confirmas este cambio de permisos o estado?")
+                Text("¿Confirmas el cambio de estado de la cuenta de ${pendiente.cuenta.nombre}?")
             },
             confirmButton = {
                 TextButton(onClick = {
                     viewModel.ejecutarAccionAdmin(pendiente.cuenta.correo, pendiente.accion)
                     confirmacion = null
                 }, enabled = !admin.procesando) {
-                    Text("Confirmar", color = if (pendiente.accion == AccionAdmin.ELIMINAR)
-                        MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
+                    Text("Confirmar")
                 }
             },
             dismissButton = { TextButton(onClick = { confirmacion = null }) { Text("Cancelar") } }
         )
     }
+    editarPermisos?.let { cuenta ->
+        var seleccion by remember(cuenta.correo) { mutableStateOf(PermisosCuenta(
+            cuenta.rol, cuenta.unidad, cuenta.contrato, cuenta.accesoSensible
+        )) }
+        var mensaje by remember(cuenta.correo) { mutableStateOf<String?>(null) }
+        val procesando = autenticacion.procesando
+        AlertDialog(
+            onDismissRequest = { if (!procesando) editarPermisos = null },
+            title = { Text("Editar permisos") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(cuenta.nombre)
+                    CamposPermisos(seleccion) { seleccion = it; mensaje = null }
+                    mensaje?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !procesando, onClick = {
+                    viewModel.cambiarPermisos(cuenta.correo, seleccion.rol, seleccion.unidad, seleccion.contrato,
+                        seleccion.sensible) { error -> if (error == null) editarPermisos = null else mensaje = error }
+                }) { Text("Guardar permisos") }
+            },
+            dismissButton = { TextButton(enabled = !procesando, onClick = { editarPermisos = null }) { Text("Cancelar") } }
+        )
+    }
+
 }
 
 @Composable
@@ -231,7 +260,8 @@ private fun CuentaAdminCard(
     cuenta: CuentaAdministrable,
     esPropia: Boolean,
     procesando: Boolean,
-    onAccion: (AccionAdmin) -> Unit
+    onAccion: (AccionAdmin) -> Unit,
+    onEditarPermisos: () -> Unit
 ) {
     var expandida by rememberSaveable(cuenta.correo) { mutableStateOf(false) }
     Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
@@ -256,7 +286,7 @@ private fun CuentaAdminCard(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                EtiquetaCuenta(if (cuenta.rol == RolDemo.ADMINISTRADOR) "Admin" else "Funcionario")
+                EtiquetaCuenta(cuenta.rol.etiqueta)
                 EtiquetaCuenta(if (cuenta.habilitada) "Activa" else "Bloqueada")
                 if (esPropia) EtiquetaCuenta("Tú")
             }
@@ -270,12 +300,9 @@ private fun CuentaAdminCard(
                 }
                 if (expandida) {
                     HorizontalDivider()
-                    if (cuenta.rut.isNotBlank())
-                        Text("RUT ficticio: ••••${cuenta.rut.takeLast(4)}",
-                            style = MaterialTheme.typography.bodySmall)
-                    if (cuenta.celular.isNotBlank())
-                        Text("Celular de prueba: ${cuenta.celular}",
-                            style = MaterialTheme.typography.bodySmall)
+                    if (cuenta.unidad.isNotBlank()) Text("Unidad: ${cuenta.unidad}")
+                    Text("Contrato: ${cuenta.contrato.etiqueta}")
+                    if (cuenta.accesoSensible) Text("Acceso a sensibles autorizado")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()) {
                         OutlinedButton(
@@ -283,15 +310,8 @@ private fun CuentaAdminCard(
                                 AccionAdmin.DESHABILITAR else AccionAdmin.REACTIVAR) },
                             enabled = !procesando, modifier = Modifier.weight(1f)
                         ) { Text(if (cuenta.habilitada) "Bloquear" else "Reactivar") }
-                        OutlinedButton(
-                            onClick = { onAccion(if (cuenta.rol == RolDemo.ADMINISTRADOR)
-                                AccionAdmin.HACER_FUNCIONARIO else AccionAdmin.HACER_ADMIN) },
-                            enabled = !procesando, modifier = Modifier.weight(1f)
-                        ) { Text(if (cuenta.rol == RolDemo.ADMINISTRADOR) "Quitar admin" else "Dar admin") }
-                    }
-                    TextButton(onClick = { onAccion(AccionAdmin.ELIMINAR) },
-                        enabled = !procesando, modifier = Modifier.fillMaxWidth()) {
-                        Text("Eliminar esta cuenta", color = MaterialTheme.colorScheme.error)
+                        OutlinedButton(onClick = onEditarPermisos, enabled = !procesando,
+                            modifier = Modifier.weight(1f)) { Text("Editar permisos") }
                     }
                 }
             }
@@ -310,9 +330,6 @@ private fun EtiquetaCuenta(etiqueta: String) {
 }
 
 private fun tituloAccion(accion: AccionAdmin): String = when (accion) {
-    AccionAdmin.ELIMINAR -> "Eliminar cuenta"
     AccionAdmin.DESHABILITAR -> "Bloquear cuenta"
     AccionAdmin.REACTIVAR -> "Reactivar cuenta"
-    AccionAdmin.HACER_ADMIN -> "Conceder rol administrador"
-    AccionAdmin.HACER_FUNCIONARIO -> "Cambiar a funcionario"
 }

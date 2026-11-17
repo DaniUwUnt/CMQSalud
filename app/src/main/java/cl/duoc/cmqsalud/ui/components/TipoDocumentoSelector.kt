@@ -16,9 +16,9 @@ import androidx.compose.ui.unit.dp
 fun TipoDocumentoSelector(
     seleccionado: String,
     error: String?,
+    opciones: List<String>,
     onSeleccionar: (String) -> Unit
 ) {
-    val opciones = listOf("Contrato", "Certificado", "Permiso")
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Text("Tipo de documento", style = MaterialTheme.typography.titleMedium)

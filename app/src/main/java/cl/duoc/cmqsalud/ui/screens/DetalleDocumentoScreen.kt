@@ -1,5 +1,8 @@
 package cl.duoc.cmqsalud.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
@@ -34,9 +38,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cl.duoc.cmqsalud.data.AdjuntoUtils
 import cl.duoc.cmqsalud.model.ReglasRevision
+import cl.duoc.cmqsalud.model.CambioDocumento
 import cl.duoc.cmqsalud.ui.components.AppHeader
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -47,19 +53,42 @@ fun DetalleDocumentoScreen(
     id: Int,
     viewModel: DocumentoViewModel,
     onVolver: () -> Unit,
-    onEditar: () -> Unit,
-    esAdministrador: Boolean
+    onEditar: (Long?) -> Unit,
+    usuarioId: String
 ) {
     val documento by remember(id) { viewModel.documentoPorId(id) }
         .collectAsStateWithLifecycle(initialValue = null)
     val historial by remember(id) { viewModel.historialPorDocumento(id) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
+    val cambios by remember(id) { viewModel.cambiosPorDocumento(id) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val pendiente = cambios.firstOrNull { it.estado == ReglasRevision.PENDIENTE }
+    var versionesExpandidas by remember(id) { mutableStateOf(false) }
     var historialExpandido by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var mostrarConfirmacion by remember { mutableStateOf(false) }
     var eliminando by remember { mutableStateOf(false) }
     var errorAlEliminar by remember { mutableStateOf<String?>(null) }
     var errorAlAbrir by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val exportarPdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { destino ->
+        val origen = documento?.adjuntoUri
+        if (origen != null && destino != null) {
+            scope.launch {
+                val guardado = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val resolutor = context.contentResolver
+                        requireNotNull(resolutor.openInputStream(Uri.parse(origen))).use { entrada ->
+                            requireNotNull(resolutor.openOutputStream(destino, "w")).use { salida ->
+                                entrada.copyTo(salida)
+                            }
+                        }
+                    }.isSuccess
+                }
+                errorAlAbrir = if (guardado) "Copia PDF guardada." else "No se pudo guardar la copia."
+            }
+        }
+    }
     var observacionNueva by remember(id) { mutableStateOf("") }
     var revisando by remember { mutableStateOf(false) }
     var resultadoRevision by remember { mutableStateOf<String?>(null) }
@@ -77,7 +106,7 @@ fun DetalleDocumentoScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             if (documento == null) {
-                Text("Cargando documento...")
+                Text("El documento no está disponible en tu ámbito.")
             } else {
                 val actual = documento!!
                 Card(modifier = Modifier.fillMaxWidth()) {
@@ -85,21 +114,26 @@ fun DetalleDocumentoScreen(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        Text(if (actual.soloEstado) "Estado de licencia"
+                            else if (actual.estado == ReglasRevision.APROBADO) "Versión vigente" else "Documento registrado",
+                            style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         Text(actual.nombre, style = MaterialTheme.typography.headlineSmall)
                         if (actual.descripcion.isNotBlank()) Text("Descripción: ${actual.descripcion}")
                         Text("Tipo: ${actual.tipo}")
                         Text("Funcionario: ${actual.funcionario}")
                         Text("Estado: ${actual.estado}")
-                        if (actual.revisadoPor != null) {
-                            Text("Revisado por: ${actual.revisadoPor}")
-                            actual.fechaRevision?.let { Text("Revisión: ${formatearFecha(it)}") }
+                        if (!actual.soloEstado) {
+                            if (actual.revisadoPor != null) {
+                                Text("Revisado por: ${actual.revisadoPor}")
+                                actual.fechaRevision?.let { Text("Revisión: ${formatearFecha(it)}") }
+                            }
+                            if (actual.observacionRevision.isNotBlank()) {
+                                Text("Observación de revisión: ${actual.observacionRevision}")
+                            }
+                            Text("Fecha de creación: ${formatearFecha(actual.fechaCarga)}")
+                            Text("Última modificación: ${formatearFecha(actual.fechaModificacion)}")
+                            Text("Adjunto: ${actual.adjuntoNombre ?: "Sin adjunto"}")
                         }
-                        if (actual.observacionRevision.isNotBlank()) {
-                            Text("Observación de revisión: ${actual.observacionRevision}")
-                        }
-                        Text("Fecha de creación: ${formatearFecha(actual.fechaCarga)}")
-                        Text("Última modificación: ${formatearFecha(actual.fechaModificacion)}")
-                        Text("Adjunto: ${actual.adjuntoNombre ?: "Sin adjunto"}")
                     }
                 }
                 if (actual.adjuntoUri != null) {
@@ -121,19 +155,28 @@ fun DetalleDocumentoScreen(
                     ) {
                         Text("Abrir adjunto")
                     }
-                    errorAlAbrir?.let {
-                        Text(it, color = MaterialTheme.colorScheme.error)
+                    if (actual.adjuntoNombre?.endsWith(".pdf", ignoreCase = true) == true) {
+                        OutlinedButton(
+                            onClick = { exportarPdf.launch(actual.adjuntoNombre) },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("Descargar copia PDF") }
                     }
                 }
-                if (esAdministrador) {
+                pendiente?.let {
+                    TarjetaVersion(it, esPendiente = true) {
+                        errorAlAbrir = AdjuntoUtils.abrir(context, it.propuesta.adjuntoUri ?: return@TarjetaVersion,
+                            it.propuesta.adjuntoNombre)
+                    }
+                }
+                if (viewModel.puedeRevisar(actual) &&
+                    (pendiente != null || actual.estado == ReglasRevision.PENDIENTE)) {
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Revisión documental · piloto", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "El circuito de aprobación es una propuesta sujeta a validación con el docente/CITT. " +
-                                    "Las modificaciones posteriores devuelven el documento a Pendiente.",
-                                style = MaterialTheme.typography.bodySmall
-                            )
+                            Text("Resolver revisión", style = MaterialTheme.typography.titleMedium)
+                            if (pendiente != null) {
+                                Text("Al aprobar se publica la corrección. Al rechazar se conserva la versión vigente.",
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
                             OutlinedTextField(
                                 value = observacionNueva,
                                 onValueChange = { observacionNueva = it.take(500); resultadoRevision = null },
@@ -149,7 +192,7 @@ fun DetalleDocumentoScreen(
                                     onClick = {
                                         revisando = true
                                         resultadoRevision = null
-                                        viewModel.revisarDocumento(actual.id, ReglasRevision.APROBADO, observacionNueva) { error ->
+                                        viewModel.revisarDocumento(actual.id, pendiente?.id, ReglasRevision.APROBADO, observacionNueva) { error ->
                                             revisando = false
                                             resultadoRevision = error ?: "Revisión aprobada y registrada en auditoría."
                                             if (error == null) observacionNueva = ""
@@ -162,7 +205,7 @@ fun DetalleDocumentoScreen(
                                     onClick = {
                                         revisando = true
                                         resultadoRevision = null
-                                        viewModel.revisarDocumento(actual.id, ReglasRevision.RECHAZADO, observacionNueva) { error ->
+                                        viewModel.revisarDocumento(actual.id, pendiente?.id, ReglasRevision.RECHAZADO, observacionNueva) { error ->
                                             revisando = false
                                             resultadoRevision = error ?: "Rechazo registrado con su motivo."
                                             if (error == null) observacionNueva = ""
@@ -177,6 +220,25 @@ fun DetalleDocumentoScreen(
                         }
                     }
                 }
+                if (cambios.isNotEmpty()) {
+                    val resueltas = cambios.filter { it.estado != ReglasRevision.PENDIENTE }
+                    OutlinedButton(onClick = { versionesExpandidas = !versionesExpandidas },
+                        modifier = Modifier.fillMaxWidth()) {
+                        Text(if (versionesExpandidas) "Ocultar versiones" else "Historial de versiones (${resueltas.size})")
+                    }
+                    if (versionesExpandidas) resueltas.forEach { cambio ->
+                        TarjetaVersion(cambio, esPendiente = false) {
+                            errorAlAbrir = AdjuntoUtils.abrir(context, cambio.propuesta.adjuntoUri ?: return@TarjetaVersion,
+                                cambio.propuesta.adjuntoNombre)
+                        }
+                        cambio.anterior.adjuntoUri?.let { uri ->
+                            TextButton(onClick = { errorAlAbrir = AdjuntoUtils.abrir(context, uri, cambio.anterior.adjuntoNombre) }) {
+                                Text("Abrir adjunto de la versión anterior")
+                            }
+                        }
+                    }
+                }
+                if (!actual.soloEstado) {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Historial del documento", style = MaterialTheme.typography.titleMedium)
@@ -201,12 +263,20 @@ fun DetalleDocumentoScreen(
                         }
                     }
                 }
-                Button(onClick = onEditar, modifier = Modifier.fillMaxWidth()) {
-                    Text("Editar documento")
                 }
+                if (viewModel.puedeSolicitar(actual) && pendiente == null) {
+                    val rechazada = cambios.firstOrNull()?.takeIf {
+                        it.solicitanteId == usuarioId && it.estado == ReglasRevision.RECHAZADO
+                    }
+                    Button(onClick = { onEditar(rechazada?.id) }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (rechazada != null) "Corregir y reenviar" else "Solicitar corrección")
+                    }
+                }
+                errorAlAbrir?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 errorAlEliminar?.let {
                     Text(it, color = MaterialTheme.colorScheme.error)
                 }
+                if (viewModel.puedeRetirar(actual) && cambios.isEmpty()) {
                 Button(
                     onClick = { mostrarConfirmacion = true },
                     enabled = !eliminando,
@@ -222,7 +292,7 @@ fun DetalleDocumentoScreen(
                     AlertDialog(
                         onDismissRequest = { if (!eliminando) mostrarConfirmacion = false },
                         title = { Text("¿Eliminar documento?") },
-                        text = { Text("El documento irá a la papelera por 20 días. Durante ese plazo el administrador podrá restaurarlo. Después se eliminará definitivamente y quedará un evento en la bitácora.") },
+                        text = { Text("El documento irá a la papelera por 20 días. Durante ese plazo RR. HH. podrá restaurarlo. Después se eliminará definitivamente y quedará un evento en la bitácora.") },
                         confirmButton = {
                             TextButton(
                                 enabled = !eliminando,
@@ -238,7 +308,7 @@ fun DetalleDocumentoScreen(
                                         }
                                     }
                                 }
-                            ) { Text("Sí, eliminar", color = MaterialTheme.colorScheme.error) }
+                            ) { Text("Sí, retirar", color = MaterialTheme.colorScheme.error) }
                         },
                         dismissButton = {
                             TextButton(
@@ -248,9 +318,31 @@ fun DetalleDocumentoScreen(
                         }
                     )
                 }
+                }
             }
             OutlinedButton(onClick = onVolver, modifier = Modifier.fillMaxWidth()) {
                 Text("Volver al listado")
+            }
+        }
+    }
+}
+
+@Composable
+private fun TarjetaVersion(cambio: CambioDocumento, esPendiente: Boolean, onAbrir: () -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text(if (esPendiente) "Corrección pendiente" else "Solicitud #${cambio.id} · ${cambio.estado}",
+                style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+            Text(cambio.propuesta.nombre, style = MaterialTheme.typography.bodyLarge)
+            if (cambio.propuesta.descripcion.isNotBlank()) Text(cambio.propuesta.descripcion)
+            Text("Campos: ${cambio.campos}", style = MaterialTheme.typography.bodySmall)
+            if (!esPendiente) Text("Versión anterior: ${cambio.anterior.nombre}", style = MaterialTheme.typography.bodySmall)
+            Text("${cambio.solicitanteNombre} · ${formatearFecha(cambio.fechaSolicitud)}",
+                style = MaterialTheme.typography.bodySmall)
+            cambio.fechaRevision?.let { Text("Revisión de ${cambio.revisorNombre} · ${formatearFecha(it)}") }
+            if (cambio.motivo.isNotBlank()) Text("Motivo: ${cambio.motivo}")
+            if (cambio.propuesta.adjuntoUri != null) {
+                TextButton(onClick = onAbrir) { Text("Abrir adjunto de la propuesta") }
             }
         }
     }

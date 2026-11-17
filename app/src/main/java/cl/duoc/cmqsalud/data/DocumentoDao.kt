@@ -6,6 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import cl.duoc.cmqsalud.model.Documento
+import cl.duoc.cmqsalud.model.CambioDocumento
 import cl.duoc.cmqsalud.model.EventoAuditoriaDocumento
 import kotlinx.coroutines.flow.Flow
 
@@ -20,20 +21,26 @@ interface DocumentoDao {
     @Query("SELECT * FROM documentos WHERE id = :id LIMIT 1")
     fun observarPorId(id: Int): Flow<Documento?>
 
-    @Query("SELECT * FROM documentos WHERE deletedAt IS NOT NULL AND deletedAt <= :limite")
+    @Query("""SELECT * FROM documentos WHERE deletedAt <= :limite AND estado = 'Pendiente'
+        AND NOT EXISTS (SELECT 1 FROM cambios_documento c WHERE c.documentoId = documentos.id)""")
     suspend fun buscarExpirados(limite: Long): List<Documento>
 
-    @Query("DELETE FROM documentos WHERE id = :id AND deletedAt IS NOT NULL AND deletedAt <= :limite")
+    @Query("""DELETE FROM documentos WHERE id = :id AND deletedAt <= :limite AND estado = 'Pendiente'
+        AND NOT EXISTS (SELECT 1 FROM cambios_documento c WHERE c.documentoId = documentos.id)""")
     suspend fun purgarPorId(id: Int, limite: Long): Int
 
     /** Borrado físico bajo autorización del Repository, solo desde papelera. */
-    @Query("DELETE FROM documentos WHERE id = :id AND deletedAt IS NOT NULL")
+    @Query("""DELETE FROM documentos WHERE id = :id AND deletedAt IS NOT NULL AND estado = 'Pendiente'
+        AND NOT EXISTS (SELECT 1 FROM cambios_documento c WHERE c.documentoId = documentos.id)""")
     suspend fun eliminarDefinitivamente(id: Int): Int
 
-    @Query("SELECT COUNT(*) FROM documentos WHERE adjuntoUri = :uri")
+    @Query("""SELECT (SELECT COUNT(*) FROM documentos WHERE adjuntoUri = :uri) +
+        (SELECT COUNT(*) FROM cambios_documento WHERE anterior_adjuntoUri = :uri OR propuesta_adjuntoUri = :uri)""")
     suspend fun contarReferenciasAdjunto(uri: String): Int
 
-    @Query("SELECT adjuntoUri FROM documentos WHERE adjuntoUri IS NOT NULL")
+    @Query("""SELECT adjuntoUri FROM documentos WHERE adjuntoUri IS NOT NULL
+        UNION SELECT anterior_adjuntoUri FROM cambios_documento WHERE anterior_adjuntoUri IS NOT NULL
+        UNION SELECT propuesta_adjuntoUri FROM cambios_documento WHERE propuesta_adjuntoUri IS NOT NULL""")
     suspend fun todasUrisAdjuntas(): List<String>
 
     @Query("SELECT * FROM documentos WHERE id = :id LIMIT 1")
@@ -53,4 +60,25 @@ interface DocumentoDao {
 
     @Query("SELECT * FROM auditoria_documentos ORDER BY fecha DESC, id DESC")
     fun observarAuditoriaGlobal(): Flow<List<EventoAuditoriaDocumento>>
+
+    @Query("SELECT * FROM cambios_documento ORDER BY fechaSolicitud DESC, id DESC")
+    fun observarCambios(): Flow<List<CambioDocumento>>
+
+    @Query("SELECT * FROM cambios_documento WHERE documentoId = :documentoId ORDER BY id DESC")
+    fun observarCambiosDocumento(documentoId: Int): Flow<List<CambioDocumento>>
+
+    @Query("SELECT * FROM cambios_documento WHERE documentoId = :documentoId AND estado = 'Pendiente' LIMIT 1")
+    suspend fun cambioPendiente(documentoId: Int): CambioDocumento?
+
+    @Query("SELECT * FROM cambios_documento WHERE id = :id LIMIT 1")
+    suspend fun buscarCambio(id: Long): CambioDocumento?
+
+    @Query("SELECT COUNT(*) FROM cambios_documento WHERE documentoId = :documentoId")
+    suspend fun contarCambios(documentoId: Int): Int
+
+    @Insert
+    suspend fun insertarCambio(cambio: CambioDocumento): Long
+
+    @Update
+    suspend fun actualizarCambio(cambio: CambioDocumento): Int
 }

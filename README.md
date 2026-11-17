@@ -1,7 +1,12 @@
-# CMQ Salud — versión 1.8.12 (teléfonos únicos en registro)
+# CMQ Salud
 
-**Novedades de esta versión:** [LEEME_VERSION_1_8_12_TELEFONOS_UNICOS.md](LEEME_VERSION_1_8_12_TELEFONOS_UNICOS.md)  
-**Base de interfaz:** [LEEME_VERSION_1_8_INTERFAZ_UBICACION.md](LEEME_VERSION_1_8_INTERFAZ_UBICACION.md)
+## Hito 2 de Vinculación con el Medio
+
+La versión de ensayo 1.9.0-vcm incorpora las definiciones de la contraparte sobre acceso, perfiles y revisión de cambios. Consulta [los ajustes, las pruebas y cómo ejecutar la app](docs/HITO_2_VCM.md).
+
+## Referencia de la versión anterior
+
+Los antecedentes siguientes corresponden al piloto 1.8.12 presentado en la defensa.
 
 # CMQ Salud — Piloto documental (v1.8.12, preparación EA2)
 

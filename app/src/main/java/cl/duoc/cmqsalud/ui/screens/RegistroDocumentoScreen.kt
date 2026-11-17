@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
@@ -67,18 +68,30 @@ import java.io.File
 fun RegistroDocumentoScreen(
     viewModel: DocumentoViewModel,
     onVolver: () -> Unit,
-    documentoId: Int? = null
+    documentoId: Int? = null,
+    reenvioId: Long? = null
 ) {
     val state by viewModel.formState.collectAsStateWithLifecycle()
     if (documentoId != null) {
         val documento by remember(documentoId) { viewModel.documentoPorId(documentoId) }
             .collectAsStateWithLifecycle(initialValue = null)
-        LaunchedEffect(documentoId, documento?.id) {
-            documento?.let(viewModel::prepararEdicion)
+        val cambios by remember(documentoId) { viewModel.cambiosPorDocumento(documentoId) }
+            .collectAsStateWithLifecycle(initialValue = emptyList())
+        val reenviar = reenvioId?.let { id -> cambios.firstOrNull { it.id == id } }
+        val actual = documento
+        LaunchedEffect(documentoId, actual?.fechaModificacion, reenviar?.id) {
+            if (actual != null && viewModel.puedeSolicitar(actual) && (reenvioId == null || reenviar != null)) {
+                viewModel.prepararEdicion(actual, reenviar)
+            }
         }
-        if (documento == null || state.editarId != documentoId) {
-            Scaffold(topBar = { AppHeader(titulo = "Editar documento") }) { padding ->
-                Text("Cargando datos del documento...", Modifier.padding(padding).padding(20.dp))
+        if (actual == null || !viewModel.puedeSolicitar(actual) ||
+            state.editarId != documentoId || state.reenvioId != reenvioId
+        ) {
+            Scaffold(topBar = { AppHeader(titulo = "Solicitar corrección") }) { padding ->
+                Column(Modifier.padding(padding).padding(20.dp)) {
+                    Text("El documento o la solicitud no está disponible para editar.")
+                    TextButton(onClick = onVolver) { Text("Volver al detalle") }
+                }
             }
         } else {
             FormularioDocumento(state, viewModel, onVolver, edicion = true)
@@ -106,6 +119,7 @@ private fun FormularioDocumento(
     }
     var rutaPendiente by rememberSaveable { mutableStateOf<String?>(null) }
     var errorAdjunto by remember { mutableStateOf<String?>(null) }
+    var elegirTitular by remember { mutableStateOf(false) }
 
     // OpenDocument permite conservar permisos de lectura del PDF/imagen después de reiniciar.
     val selectorArchivo = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -148,8 +162,8 @@ private fun FormularioDocumento(
     Scaffold(
         topBar = {
             AppHeader(
-                titulo = if (edicion) "Editar documento" else "Registrar documento",
-                subtitulo = if (edicion) "Corregir datos sin perder el registro" else "RF03 · Gestión documental"
+                titulo = if (edicion) "Solicitar corrección" else "Registrar documento",
+                subtitulo = if (edicion) "La versión vigente se conserva" else "Documento laboral · Datos ficticios"
             )
         }
     ) { innerPadding ->
@@ -181,17 +195,37 @@ private fun FormularioDocumento(
                 minLines = 2,
                 maxLines = 4
             )
-            CampoFormulario(
-                valor = state.funcionario,
-                etiqueta = "Funcionario asociado (ficticio)",
-                error = state.errores.funcionario,
-                onChange = viewModel::onFuncionarioChange
-            )
-            TipoDocumentoSelector(
-                seleccionado = state.tipo,
-                error = state.errores.tipo,
-                onSeleccionar = viewModel::onTipoChange
-            )
+            if (edicion && state.titularId != null) {
+                Text("Funcionario: ${state.funcionario}")
+            } else {
+                OutlinedButton(onClick = { elegirTitular = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(state.funcionario.ifBlank { "Seleccionar funcionario" })
+                }
+                state.errores.funcionario?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+            if (edicion) Text("Tipo de documento: ${state.tipo}")
+            else TipoDocumentoSelector(state.tipo, state.errores.tipo, viewModel.tiposDeCarga, viewModel::onTipoChange)
+
+            if (elegirTitular) {
+                androidx.compose.material3.AlertDialog(onDismissRequest = { elegirTitular = false },
+                    title = { Text("Seleccionar funcionario") },
+                    text = {
+                        Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
+                            val disponibles = viewModel.titularesDeCarga
+                            if (disponibles.isEmpty()) Text("No hay funcionarios habilitados en tu ámbito.")
+                            disponibles.forEach { usuario ->
+                                TextButton(onClick = {
+                                    viewModel.onTitularChange(usuario.id)
+                                    elegirTitular = false
+                                }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(usuario.nombre + if (usuario.unidad.isBlank()) "" else " · ${usuario.unidad}")
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = { TextButton(onClick = { elegirTitular = false }) { Text("Cerrar") } }
+                )
+            }
 
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
@@ -254,7 +288,7 @@ private fun FormularioDocumento(
             BotonPrincipal(
                 texto = when {
                     state.guardando -> "Guardando..."
-                    edicion -> "Guardar cambios"
+                    edicion -> "Enviar corrección a revisión"
                     else -> "Guardar documento"
                 },
                 onClick = viewModel::guardarDocumento,
@@ -304,15 +338,15 @@ private fun FormularioDocumento(
                             modifier = Modifier.size(64.dp)
                         )
                         Text(
-                            text = if (edicion) "¡Cambios guardados!" else "¡Documento guardado!",
+                            text = if (edicion) "Corrección enviada" else "Documento registrado",
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = if (edicion)
-                                "Los cambios se guardaron correctamente. Volviendo al detalle…"
+                                "La información vigente seguirá disponible durante la revisión."
                             else
-                                "El documento se registró correctamente. Volviendo al listado…",
+                                "El documento quedó pendiente de revisión.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

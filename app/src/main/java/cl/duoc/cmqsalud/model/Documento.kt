@@ -3,6 +3,7 @@ package cl.duoc.cmqsalud.model
 import androidx.room.Entity
 import androidx.room.ColumnInfo
 import androidx.room.PrimaryKey
+import androidx.room.Ignore
 
 @Entity(tableName = "documentos")
 data class Documento(
@@ -23,5 +24,9 @@ data class Documento(
     @ColumnInfo(defaultValue = "''")
     val observacionRevision: String = "",
     val revisadoPor: String? = null,
-    val fechaRevision: Long? = null
-)
+    val fechaRevision: Long? = null,
+    val titularId: String? = null,
+    val creadoPorId: String? = null
+) {
+    @Ignore var soloEstado: Boolean = false
+}

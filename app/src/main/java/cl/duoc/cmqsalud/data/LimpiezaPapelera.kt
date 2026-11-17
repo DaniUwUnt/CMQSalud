@@ -48,7 +48,7 @@ object LimpiezaPapelera {
         val referenciados = dao.todasUrisAdjuntas().toSet()
         val limiteHuerfanos = System.currentTimeMillis() - (PapeleraRetencion.MILISEGUNDOS + 24L * 60L * 60L * 1000L)
         context.filesDir.listFiles()?.forEach { foto ->
-            if (foto.isFile && foto.name.startsWith("documento_") && foto.extension.equals("jpg", true) &&
+            if (AdjuntoUtils.esAdjuntoInterno(foto) &&
                 foto.lastModified() < limiteHuerfanos && Uri.fromFile(foto).toString() !in referenciados) {
                 AdjuntoUtils.borrarFotoInterna(context, Uri.fromFile(foto).toString())
             }

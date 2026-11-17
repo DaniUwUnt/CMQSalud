@@ -39,6 +39,35 @@ object AdjuntoUtils {
         }
     }
 
+    /** Conserva los bytes seleccionados junto a cada versión, dentro del espacio privado de la app. */
+    fun conservar(context: Context, uriGuardada: String, nombre: String?): String {
+        val uri = Uri.parse(uriGuardada)
+        if (uri.scheme == "file") {
+            uriCompartible(context, uri)
+            return uriGuardada
+        }
+        require(uri.scheme == "content") { "Selecciona un archivo del dispositivo." }
+        val resolutor = context.contentResolver
+        val tipo = resolutor.getType(uri)
+        val extension = when {
+            tipo == "application/pdf" -> "pdf"
+            tipo?.startsWith("image/") == true -> MimeTypeMap.getSingleton().getExtensionFromMimeType(tipo)
+                ?: nombre?.substringAfterLast('.', "")?.takeIf { it.matches(Regex("[a-zA-Z0-9]{1,8}")) } ?: "img"
+            else -> error("Selecciona un PDF o una imagen.")
+        }
+        val archivo = File(context.filesDir, "adjunto_${UUID.randomUUID()}.$extension")
+        try {
+            resolutor.openInputStream(uri)?.use { input ->
+                archivo.outputStream().use { output -> input.copyTo(output) }
+            } ?: error("No se pudo leer el adjunto seleccionado.")
+            check(archivo.length() > 0L) { "El archivo seleccionado está vacío." }
+            return Uri.fromFile(archivo).toString()
+        } catch (error: Exception) {
+            archivo.delete()
+            throw error
+        }
+    }
+
     private fun uriCompartible(context: Context, uri: Uri): Uri =
         if (uri.scheme == "file") {
             val archivo = File(uri.path ?: throw FileNotFoundException("Ruta vacía"))
@@ -79,13 +108,16 @@ object AdjuntoUtils {
             val archivo = File(uri.path ?: return false).canonicalFile
             val carpeta = context.filesDir.canonicalFile
             if (archivo.parentFile != carpeta ||
-                !archivo.name.startsWith("documento_") ||
-                !archivo.name.endsWith(".jpg", ignoreCase = true)) return false
+                !(archivo.name.startsWith("adjunto_") ||
+                    (archivo.name.startsWith("documento_") && archivo.extension.equals("jpg", true)))) return false
             !archivo.exists() || archivo.delete()
         } catch (_: Exception) {
             false
         }
     }
+
+    fun esAdjuntoInterno(archivo: File) = archivo.isFile &&
+        (archivo.name.startsWith("adjunto_") || (archivo.name.startsWith("documento_") && archivo.extension.equals("jpg", true)))
 
     /** Decodifica una miniatura para no cargar fotografías grandes a tamaño completo. */
     fun miniatura(context: Context, uriGuardada: String, ladoMaximo: Int = 900): Bitmap? {

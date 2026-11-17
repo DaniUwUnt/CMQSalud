@@ -8,6 +8,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -29,11 +33,14 @@ import cl.duoc.cmqsalud.ui.components.AppHeader
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
 
 @Composable
-fun PerfilScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onCerrarSesion: () -> Unit) {
+fun PerfilScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onCerrarSesion: () -> Unit, onSeguimiento: () -> Unit) {
     var perfil by remember { mutableStateOf(viewModel.perfilActual()) }
     var region by remember { mutableStateOf(perfil?.region.orEmpty()) }
     var comuna by remember { mutableStateOf(perfil?.comuna.orEmpty()) }
     var mensaje by remember { mutableStateOf<String?>(null) }
+    var editar by remember { mutableStateOf(false) }
+    var oficial by remember { mutableStateOf(false) }
+    val autenticacion by viewModel.estado.collectAsStateWithLifecycle()
     Scaffold(topBar = {
         AppHeader(titulo = "Mi perfil", subtitulo = "Datos de cuenta · Entorno de prueba",
             accion = {
@@ -61,7 +68,7 @@ fun PerfilScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onCerrarSesion:
                         TextoPerfil("Fijo", datosPerfil.fijo)
                         TextoPerfil("Región", datosPerfil.region)
                         TextoPerfil("Comuna", datosPerfil.comuna)
-                        Text("Rol: ${datosPerfil.rol.name}", color = MaterialTheme.colorScheme.primary)
+                        Text("Rol: ${datosPerfil.rol.etiqueta}", color = MaterialTheme.colorScheme.primary)
                     }
                 }
                 Card(Modifier.fillMaxWidth()) {
@@ -94,11 +101,57 @@ fun PerfilScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onCerrarSesion:
                         mensaje?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
                     }
                 }
+                OutlinedButton(onClick = { editar = true }, modifier = Modifier.fillMaxWidth()) { Text("Editar contacto") }
+                OutlinedButton(onClick = { oficial = true }, modifier = Modifier.fillMaxWidth()) { Text("Solicitar corrección de nombre o RUT") }
+                OutlinedButton(onClick = onSeguimiento, modifier = Modifier.fillMaxWidth()) { Text("Ver seguimiento y avisos") }
+                mensaje?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
                 Text("Las cuentas antiguas pueden tener datos pendientes. Usa información ficticia en el piloto.",
                     style = MaterialTheme.typography.bodySmall)
             }
             OutlinedButton(onClick = onVolver, modifier = Modifier.fillMaxWidth()) { Text("Volver al inicio") }
         }
+    }
+    val actual = perfil
+    if (actual != null && (editar || oficial)) {
+        var primerCampo by remember(editar) { mutableStateOf(
+            if (editar) actual.correo else autenticacion.usuario?.nombre.orEmpty()
+        ) }
+        var segundoCampo by remember(editar) { mutableStateOf(if (editar) actual.celular else actual.rut) }
+        var fijo by remember { mutableStateOf(actual.fijo) }
+        var error by remember { mutableStateOf<String?>(null) }
+        fun cerrar() { editar = false; oficial = false }
+        fun resultado(respuesta: String?) {
+            if (respuesta != null) error = respuesta
+            else {
+                if (editar) perfil = viewModel.perfilActual()
+                mensaje = if (editar) "Contacto actualizado." else "Solicitud enviada a Recursos Humanos."
+                cerrar()
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { if (!autenticacion.procesando) cerrar() },
+            title = { Text(if (editar) "Editar contacto" else "Corregir datos oficiales") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Text(if (editar) "Tu correo y teléfono se actualizan al guardar."
+                        else "Los datos vigentes se mantienen mientras Recursos Humanos revisa la solicitud.")
+                    OutlinedTextField(primerCampo, { primerCampo = it; error = null },
+                        label = { Text(if (editar) "Correo electrónico" else "Nombre completo") }, singleLine = true)
+                    OutlinedTextField(segundoCampo, { segundoCampo = it; error = null },
+                        label = { Text(if (editar) "Celular (+569)" else "RUT ficticio") }, singleLine = true)
+                    if (editar) OutlinedTextField(fijo, { fijo = it; error = null },
+                        label = { Text("Fijo opcional (+56)") }, singleLine = true)
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !autenticacion.procesando, onClick = {
+                    if (editar) viewModel.guardarContacto(primerCampo, segundoCampo, fijo, ::resultado)
+                    else viewModel.solicitarDatos(primerCampo, segundoCampo, ::resultado)
+                }) { Text(if (editar) "Guardar contacto" else "Enviar a revisión") }
+            },
+            dismissButton = { TextButton(enabled = !autenticacion.procesando, onClick = ::cerrar) { Text("Cancelar") } }
+        )
     }
 }
 
