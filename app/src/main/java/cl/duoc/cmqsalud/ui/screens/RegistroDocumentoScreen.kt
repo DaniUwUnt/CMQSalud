@@ -57,6 +57,8 @@ import cl.duoc.cmqsalud.ui.components.AppHeader
 import cl.duoc.cmqsalud.ui.components.BotonPrincipal
 import cl.duoc.cmqsalud.ui.components.CampoFormulario
 import cl.duoc.cmqsalud.ui.components.TipoDocumentoSelector
+import cl.duoc.cmqsalud.viewmodel.CatalogoUiState
+import cl.duoc.cmqsalud.viewmodel.CatalogoViewModel
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -69,7 +71,8 @@ fun RegistroDocumentoScreen(
     viewModel: DocumentoViewModel,
     onVolver: () -> Unit,
     documentoId: Int? = null,
-    reenvioId: Long? = null
+    reenvioId: Long? = null,
+    catalogoViewModel: CatalogoViewModel? = null
 ) {
     val state by viewModel.formState.collectAsStateWithLifecycle()
     if (documentoId != null) {
@@ -97,7 +100,13 @@ fun RegistroDocumentoScreen(
             FormularioDocumento(state, viewModel, onVolver, edicion = true)
         }
     } else {
-        FormularioDocumento(state, viewModel, onVolver, edicion = false)
+        val catalogo = requireNotNull(catalogoViewModel)
+        val estadoCatalogo by catalogo.uiState.collectAsStateWithLifecycle()
+        LaunchedEffect(catalogo) { catalogo.cargar() }
+        FormularioDocumento(
+            state, viewModel, onVolver, edicion = false,
+            estadoCatalogo = estadoCatalogo, onRecargarCatalogo = catalogo::cargar, onCatalogoLocal = catalogo::usarLocal
+        )
     }
 }
 
@@ -106,9 +115,21 @@ private fun FormularioDocumento(
     state: DocumentoFormUiState,
     viewModel: DocumentoViewModel,
     onVolver: () -> Unit,
-    edicion: Boolean
+    edicion: Boolean,
+    estadoCatalogo: CatalogoUiState? = null,
+    onRecargarCatalogo: () -> Unit = {},
+    onCatalogoLocal: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val tiposPermitidos = if (edicion) emptyList() else viewModel.tiposDeCarga
+    val tiposDisponibles = (estadoCatalogo as? CatalogoUiState.Datos)?.opciones.orEmpty()
+        .filter { it.tipo.nombre in tiposPermitidos }
+    val tipoDisponible = tiposDisponibles.any { it.tipo.nombre == state.tipo }
+    LaunchedEffect(estadoCatalogo, tiposDisponibles, state.tipo) {
+        if (!edicion && estadoCatalogo is CatalogoUiState.Datos && state.tipo.isNotBlank() && !tipoDisponible) {
+            viewModel.onTipoChange("")
+        }
+    }
     // La confirmación se muestra centrada, independientemente del scroll del formulario.
     // La navegación ocurre solo después de que Room confirmó el guardado.
     LaunchedEffect(state.guardadoExitoso) {
@@ -204,7 +225,17 @@ private fun FormularioDocumento(
                 state.errores.funcionario?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
             if (edicion) Text("Tipo de documento: ${state.tipo}")
-            else TipoDocumentoSelector(state.tipo, state.errores.tipo, viewModel.tiposDeCarga, viewModel::onTipoChange)
+            else if (estadoCatalogo != null) {
+                TipoDocumentoSelector(
+                    estado = estadoCatalogo,
+                    seleccionado = state.tipo,
+                    error = state.errores.tipo,
+                    opciones = tiposDisponibles,
+                    onSeleccionar = viewModel::onTipoChange,
+                    onRecargar = onRecargarCatalogo,
+                    onUsarLocal = onCatalogoLocal
+                )
+            }
 
             if (elegirTitular) {
                 androidx.compose.material3.AlertDialog(onDismissRequest = { elegirTitular = false },
@@ -292,7 +323,8 @@ private fun FormularioDocumento(
                     else -> "Guardar documento"
                 },
                 onClick = viewModel::guardarDocumento,
-                enabled = !state.guardando && !state.guardadoExitoso
+                enabled = !state.guardando && !state.guardadoExitoso &&
+                    (edicion || (tiposDisponibles.isNotEmpty() && (state.tipo.isBlank() || tipoDisponible)))
             )
             state.errorGuardado?.let {
                 Text(it, color = MaterialTheme.colorScheme.error)

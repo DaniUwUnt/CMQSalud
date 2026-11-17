@@ -21,6 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -40,6 +41,8 @@ import cl.duoc.cmqsalud.ui.screens.HomeScreen
 import cl.duoc.cmqsalud.ui.screens.PerfilScreen
 import cl.duoc.cmqsalud.ui.screens.RegistroDocumentoScreen
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
+import cl.duoc.cmqsalud.viewmodel.CatalogoViewModel
+import cl.duoc.cmqsalud.viewmodel.CatalogoViewModelFactory
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
 
 object Routes {
@@ -65,6 +68,7 @@ fun AppNavigation(
     viewModel: DocumentoViewModel,
     usuario: UsuarioDemo,
     authViewModel: AuthViewModel,
+    catalogoFactory: CatalogoViewModelFactory,
     onCerrarSesion: () -> Unit
 ) {
     var confirmarSalida by remember { mutableStateOf(false) }
@@ -175,8 +179,12 @@ fun AppNavigation(
                 AuditoriaScreen(viewModel, onVolver = { navController.popBackStack() }, mostrarPapelera = true)
             }
             if (cargaPermitida) composable(Routes.REGISTRO) {
-                RegistroDocumentoScreen(viewModel = viewModel,
-                    onVolver = { irPestana(Routes.DOCUMENTOS) })
+                val catalogo: CatalogoViewModel = viewModel(factory = catalogoFactory)
+                RegistroDocumentoScreen(
+                    viewModel = viewModel,
+                    catalogoViewModel = catalogo,
+                    onVolver = { irPestana(Routes.DOCUMENTOS) }
+                )
             }
             if (rolUsuario == RolDemo.ADMINISTRADOR) {
                 composable(Routes.ADMINISTRACION) {

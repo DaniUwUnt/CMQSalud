@@ -1,5 +1,9 @@
 # CMQ Salud
 
+## Experiencia de Aprendizaje 3
+
+La versión 1.9.1-ea3 consulta los tipos de documento de **Nuevo** mediante Retrofit y agrega pruebas JUnit al proyecto. Consulta [la integración, la demostración y el fallo de RUT corregido](docs/EA3_CATALOGO_Y_PRUEBAS.md).
+
 ## Hito 2 de Vinculación con el Medio
 
 La versión de ensayo 1.9.0-vcm incorpora las definiciones de la contraparte sobre acceso, perfiles y revisión de cambios. Consulta [los ajustes, las pruebas y cómo ejecutar la app](docs/HITO_2_VCM.md).

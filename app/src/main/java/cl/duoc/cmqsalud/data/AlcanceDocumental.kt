@@ -2,15 +2,15 @@ package cl.duoc.cmqsalud.data
 
 import cl.duoc.cmqsalud.model.Documento
 import cl.duoc.cmqsalud.model.ReglasRevision
+import cl.duoc.cmqsalud.model.TipoDocumental
 
 /** Reglas del piloto para los ámbitos descritos en Respuestas MVP. */
 object AlcanceDocumental {
-    const val PERMISO = "Permiso"
-    const val LICENCIA = "Licencia médica"
-    const val SENSIBLE = "Antecedente personal sensible"
+    val PERMISO = TipoDocumental.PERMISO.nombre
+    val LICENCIA = TipoDocumental.LICENCIA_MEDICA.nombre
+    val tipos = TipoDocumental.entries.map { it.nombre }
 
-    val tipos = listOf("Contrato", "Anexo laboral", "Certificado", PERMISO, LICENCIA, SENSIBLE)
-    private fun sensible(tipo: String) = tipo == LICENCIA || tipo == SENSIBLE || tipo !in tipos
+    private fun sensible(tipo: String) = TipoDocumental.entries.firstOrNull { it.nombre == tipo }?.sensible ?: true
 
     enum class Acceso { NINGUNO, ESTADO, COMPLETO }
 

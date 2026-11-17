@@ -1,8 +1,17 @@
+import java.net.URI
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.kapt")
+}
+
+val catalogoHttps = providers.gradleProperty("cmqCatalogoUrl").orNull?.let { entrada ->
+    val uri = URI(entrada.trim())
+    require(uri.scheme == "https" && uri.host != null && uri.userInfo == null &&
+        uri.query == null && uri.fragment == null) { "cmqCatalogoUrl debe ser una URL base HTTPS." }
+    uri.toASCIIString().trimEnd('/') + "/"
 }
 
 android {
@@ -13,8 +22,9 @@ android {
         applicationId = "cl.duoc.cmqsalud"
         minSdk = 26
         targetSdk = 35
-        versionCode = 20
-        versionName = "1.9.0-vcm"
+        versionCode = 21
+        versionName = "1.9.1-ea3"
+        buildConfigField("String", "CATALOGO_BASE_URL", "\"${catalogoHttps.orEmpty()}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -29,11 +39,15 @@ android {
     }
 
     buildTypes {
-        getByName("debug") { applicationIdSuffix = ".vcm" }
+        getByName("debug") {
+            applicationIdSuffix = ".ea3"
+            buildConfigField("String", "CATALOGO_BASE_URL", "\"${catalogoHttps ?: "http://10.0.2.2:8765/"}\"")
+        }
     }
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     packaging {
@@ -65,7 +79,11 @@ dependencies {
     implementation("androidx.room:room-ktx:2.8.5")
     kapt("androidx.room:room-compiler:2.8.5")
 
+    implementation("com.squareup.retrofit2:retrofit:3.0.0")
+    implementation("com.squareup.retrofit2:converter-gson:3.0.0")
+
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.test:core-ktx:1.6.1")
     androidTestImplementation("androidx.room:room-testing:2.8.5")

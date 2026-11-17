@@ -8,10 +8,15 @@ import androidx.navigation.compose.rememberNavController
 import cl.duoc.cmqsalud.navigation.AppNavigation
 import cl.duoc.cmqsalud.navigation.AuthNavigation
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
+import cl.duoc.cmqsalud.viewmodel.CatalogoViewModelFactory
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
 
 @Composable
-fun CMQSaludApp(viewModel: DocumentoViewModel, authViewModel: AuthViewModel) {
+fun CMQSaludApp(
+    viewModel: DocumentoViewModel,
+    authViewModel: AuthViewModel,
+    catalogoFactory: CatalogoViewModelFactory
+) {
     val auth by authViewModel.estado.collectAsStateWithLifecycle()
     val usuario = auth.usuario
     if (usuario == null) {
@@ -23,6 +28,7 @@ fun CMQSaludApp(viewModel: DocumentoViewModel, authViewModel: AuthViewModel) {
             viewModel = viewModel,
             usuario = usuario,
             authViewModel = authViewModel,
+            catalogoFactory = catalogoFactory,
             onCerrarSesion = authViewModel::cerrarSesion
         )
     }

@@ -1,0 +1,34 @@
+{
+  "tipos": [
+    {
+      "codigo": "CERTIFICADO",
+      "descripcion": "Constancias y certificados laborales.",
+      "activo": true
+    },
+    {
+      "codigo": "CONTRATO",
+      "descripcion": "Contrato de trabajo del funcionario.",
+      "activo": true
+    },
+    {
+      "codigo": "ANEXO_LABORAL",
+      "descripcion": "Anexos vinculados a un contrato.",
+      "activo": true
+    },
+    {
+      "codigo": "PERMISO",
+      "descripcion": "Solicitudes y respaldos de permisos.",
+      "activo": true
+    },
+    {
+      "codigo": "LICENCIA_MEDICA",
+      "descripcion": "Registro de licencia con acceso restringido.",
+      "activo": true
+    },
+    {
+      "codigo": "ANTECEDENTE_SENSIBLE",
+      "descripcion": "Antecedente personal con acceso restringido.",
+      "activo": true
+    }
+  ]
+}
