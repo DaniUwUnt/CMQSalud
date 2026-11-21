@@ -6,6 +6,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.NavigationBar
@@ -38,12 +39,14 @@ import cl.duoc.cmqsalud.ui.screens.AuditoriaScreen
 import cl.duoc.cmqsalud.ui.screens.DetalleDocumentoScreen
 import cl.duoc.cmqsalud.ui.screens.DocumentosScreen
 import cl.duoc.cmqsalud.ui.screens.HomeScreen
+import cl.duoc.cmqsalud.ui.screens.EquipoScreen
 import cl.duoc.cmqsalud.ui.screens.PerfilScreen
 import cl.duoc.cmqsalud.ui.screens.RegistroDocumentoScreen
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
 import cl.duoc.cmqsalud.viewmodel.CatalogoViewModel
 import cl.duoc.cmqsalud.viewmodel.CatalogoViewModelFactory
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
+import cl.duoc.cmqsalud.viewmodel.EquipoViewModel
 
 object Routes {
     const val HOME = "home"
@@ -54,6 +57,7 @@ object Routes {
     const val ADMINISTRACION = "administracion"
     const val AUDITORIA = "auditoria"
     const val PERFIL = "perfil"
+    const val EQUIPO = "equipo"
     const val CREAR_CUENTA = "crear_cuenta"
     const val SEGUIMIENTO = "seguimiento"
     const val PAPELERA = "papelera"
@@ -69,6 +73,8 @@ fun AppNavigation(
     usuario: UsuarioDemo,
     authViewModel: AuthViewModel,
     catalogoFactory: CatalogoViewModelFactory,
+    equipoViewModel: EquipoViewModel,
+    onActivarBiometria: (String) -> Unit,
     onCerrarSesion: () -> Unit
 ) {
     var confirmarSalida by remember { mutableStateOf(false) }
@@ -76,7 +82,7 @@ fun AppNavigation(
     val rutaActual = entrada?.destination?.route
     val rolUsuario = usuario.rol
     val cargaPermitida = AlcanceDocumental.tiposDeCarga(usuario).isNotEmpty()
-    val rutasPrincipales = setOf(Routes.HOME, Routes.DOCUMENTOS, Routes.REGISTRO, Routes.PERFIL)
+    val rutasPrincipales = setOf(Routes.HOME, Routes.DOCUMENTOS, Routes.REGISTRO, Routes.EQUIPO, Routes.PERFIL)
 
     fun irPestana(destino: String) {
         if (destino == Routes.REGISTRO && rutaActual != Routes.REGISTRO) viewModel.prepararNuevoRegistro()
@@ -113,6 +119,7 @@ fun AppNavigation(
                             add(Triple(Routes.DOCUMENTOS, "Documentos", Icons.Outlined.Description))
                         if (cargaPermitida)
                             add(Triple(Routes.REGISTRO, "Nuevo", Icons.Outlined.AddCircleOutline))
+                        add(Triple(Routes.EQUIPO, "Equipo", Icons.Outlined.Groups))
                         add(Triple(Routes.PERFIL, "Mi perfil", Icons.Outlined.PersonOutline))
                     }
                     tabs.forEach { (ruta, etiqueta, icono) ->
@@ -168,7 +175,11 @@ fun AppNavigation(
             composable(Routes.PERFIL) {
                 PerfilScreen(viewModel = authViewModel, onVolver = { irPestana(Routes.HOME) },
                     onCerrarSesion = { confirmarSalida = true },
+                    onActivarBiometria = onActivarBiometria,
                     onSeguimiento = { navController.navigate(Routes.SEGUIMIENTO) })
+            }
+            composable(Routes.EQUIPO) {
+                EquipoScreen(equipoViewModel)
             }
             composable(Routes.SEGUIMIENTO) {
                 SeguimientoScreen(usuario, authViewModel, viewModel,

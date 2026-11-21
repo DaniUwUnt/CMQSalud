@@ -1,6 +1,9 @@
 package cl.duoc.cmqsalud.data
 
 import android.content.Context
+import android.net.Uri
+import cl.duoc.cmqsalud.model.MiembroEquipo
+import javax.crypto.Cipher
 import android.util.Patterns
 import cl.duoc.cmqsalud.model.ValidacionRut
 import cl.duoc.cmqsalud.model.ReglasRevision
@@ -32,7 +35,7 @@ enum class ContratoDemo(val etiqueta: String) {
 
 data class UsuarioDemo(
     val nombre: String, val correo: String, val rol: RolDemo,
-    val id: String, val unidad: String, val accesoSensible: Boolean
+    val id: String, val unidad: String, val accesoSensible: Boolean, val cargo: String = ""
 )
 
 data class DatosRegistroUsuario(
@@ -40,21 +43,23 @@ data class DatosRegistroUsuario(
     val rut: String, val correo: String, val celular: String, val fijo: String,
     val region: String, val comuna: String,
     val rol: RolDemo = RolDemo.FUNCIONARIO, val unidad: String = "",
-    val contrato: ContratoDemo = ContratoDemo.INDEFINIDO, val accesoSensible: Boolean = false
+    val contrato: ContratoDemo = ContratoDemo.INDEFINIDO, val accesoSensible: Boolean = false,
+    val cargo: String = ""
 )
 
 
 data class PerfilUsuarioDemo(
     val nombre: String, val apellidos: String, val rut: String, val correo: String,
     val celular: String, val fijo: String, val region: String,
-    val comuna: String, val rol: RolDemo
+    val comuna: String, val rol: RolDemo, val cargo: String
 )
 data class CuentaAdministrable(
     val nombre: String, val correo: String, val rol: RolDemo, val habilitada: Boolean,
     val rut: String = "", val celular: String = "",
     val unidad: String = "", val contrato: ContratoDemo = ContratoDemo.INDEFINIDO,
-    val accesoSensible: Boolean = false
+    val accesoSensible: Boolean = false, val cargo: String = ""
 )
+data class CuentaRapida(val id: String, val nombre: String)
 data class EventoAdmin(val fecha: Long, val descripcion: String)
 
 data class SolicitudDatosPersonales(
@@ -78,6 +83,8 @@ class AuthRepository(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences(
         "cmq_salud_cuentas_demo_v1", Context.MODE_PRIVATE
     )
+    private val biometria = AccesoBiometrico(context.applicationContext)
+    private val fotos = FotosPerfil(context.applicationContext)
 
     private val _cambios = MutableStateFlow(0L)
     val cambios = _cambios.asStateFlow()
@@ -124,6 +131,85 @@ class AuthRepository(context: Context) {
     }
 
     @Synchronized
+    fun sesionInicial(): UsuarioDemo? {
+        val sesion = sesionActual()
+        if (sesion != null && biometria.cuenta() == sesion.id) {
+            cerrarSesion()
+            return null
+        }
+        return sesion
+    }
+
+    fun biometriaDisponible() = biometria.disponible()
+
+    @Synchronized
+    fun cuentaRapida(): CuentaRapida? {
+        val cuenta = cuentaPorId(biometria.cuenta() ?: return null) ?: return null
+        if (!cuenta.optBoolean("habilitada", true)) return null
+        val nombre = cuenta.optString("nombres").ifBlank { cuenta.optString("nombre") }
+        return CuentaRapida(cuenta.getString("id"), nombre)
+    }
+
+    @Synchronized
+    internal fun prepararBiometria(clave: String?): AccesoBiometrico.Operacion {
+        if (clave == null) {
+            check(sesionActual() == null && cuentaRapida() != null)
+            return biometria.prepararIngreso()
+        }
+        val sesion = checkNotNull(sesionActual())
+        val cuenta = checkNotNull(cuentaPorId(sesion.id))
+        require(coincideClave(cuenta, clave)) { "La contraseña no es correcta." }
+        return biometria.prepararAlta(sesion.id)
+    }
+
+    @Synchronized
+    internal fun finalizarBiometria(operacion: AccesoBiometrico.Operacion, cipher: Cipher) {
+        val cuenta = checkNotNull(cuentaPorId(operacion.id))
+        check(cuenta.optBoolean("habilitada", true))
+        val prueba = "${operacion.id}:${cuenta.optLong("revisionAcceso")}".encodeToByteArray()
+        if (operacion.alta) {
+            check(sesionActual()?.id == operacion.id)
+            biometria.activar(operacion, cipher, prueba)
+        } else {
+            check(sesionActual() == null && biometria.comprobar(operacion, cipher, prueba))
+            check(preferences.edit().putString("sesion", cuenta.getString("correo")).commit())
+        }
+        refrescar()
+    }
+
+    internal fun cancelarBiometria(operacion: AccesoBiometrico.Operacion) = biometria.cancelar(operacion)
+
+    @Synchronized
+    fun quitarBiometria() {
+        val sesion = sesionActual()
+        if (sesion == null || sesion.id == biometria.cuenta()) {
+            biometria.quitar()
+            refrescar()
+        }
+    }
+
+    fun fotoActual(id: String) = if (sesionActual()?.id == id) fotos.foto(id) else null
+
+    fun actualizarFoto(id: String, uri: Uri?): String? {
+        if (sesionActual()?.id != id) return "Inicia sesión para cambiar tu foto."
+        return try {
+            if (uri == null) fotos.quitar(id) else fotos.guardar(id, uri)
+            null
+        } catch (_: Exception) {
+            "No se pudo guardar esta imagen. Elige otra foto."
+        }
+    }
+
+    @Synchronized
+    fun directorioLocal(id: String): List<MiembroEquipo> {
+        if (sesionActual()?.id != id) return emptyList()
+        return elementos(cargarCuentas()).filter { it.optBoolean("habilitada", true) }.map { cuenta ->
+            val usuario = usuarioDe(cuenta)
+            MiembroEquipo(usuario.id, usuario.nombre, usuario.cargo, usuario.id == id)
+        }.sortedWith(compareByDescending<MiembroEquipo> { it.enLinea }.thenBy { it.nombre.lowercase(Locale.ROOT) })
+    }
+
+    @Synchronized
     fun perfilActual(): PerfilUsuarioDemo? {
         val sesion = sesionActual() ?: return null
         val cuenta = obtenerCuenta(sesion.correo) ?: return null
@@ -134,7 +220,7 @@ class AuthRepository(context: Context) {
             apellidos = apellidos, rut = cuenta.optString("rut"),
             correo = sesion.correo, celular = cuenta.optString("celular"),
             fijo = cuenta.optString("fijo"), region = cuenta.optString("region"),
-            comuna = cuenta.optString("comuna"), rol = sesion.rol
+            comuna = cuenta.optString("comuna"), rol = sesion.rol, cargo = sesion.cargo
         )
     }
 
@@ -163,6 +249,7 @@ class AuthRepository(context: Context) {
         }
         val rol = if (configurar) RolDemo.ADMINISTRADOR else datos.rol
         if (rol.necesitaUnidad() && datos.unidad.isBlank()) return "Indica la unidad asignada."
+        if (datos.cargo.trim().length > 80) return "El cargo admite hasta 80 caracteres."
         if (datos.nombres.trim().length < 2 || !ValidacionRut.valido(datos.rut) ||
             !Patterns.EMAIL_ADDRESS.matcher(datos.correo.trim()).matches() ||
             clave.length < 8 || !clave.any(Char::isDigit) || !clave.any(Char::isLetter)
@@ -197,6 +284,7 @@ class AuthRepository(context: Context) {
             cuentas.put(JSONObject().apply {
                 put("id", UUID.randomUUID().toString())
                 put("unidad", datos.unidad.trim())
+                put("cargo", datos.cargo.trim())
                 put("contrato", datos.contrato.name)
                 put("accesoSensible", datos.accesoSensible && rol.admiteDatosSensibles())
                 put("nombre", "${datos.nombres.trim()} ${datos.apellidoPaterno.trim()}".trim())
@@ -235,9 +323,7 @@ class AuthRepository(context: Context) {
         val cuenta = obtenerCuenta(normalizar(correo)) ?: return "Correo o contraseña incorrectos."
         if (!cuenta.optBoolean("habilitada", true)) return "Cuenta deshabilitada. Contacta al administrador."
         return try {
-            val salt = Base64.getDecoder().decode(cuenta.getString("salt"))
-            val esperado = Base64.getDecoder().decode(cuenta.getString("claveHash"))
-            if (!MessageDigest.isEqual(esperado, hash(clave, salt))) {
+            if (!coincideClave(cuenta, clave)) {
                 "Correo o contraseña incorrectos."
             } else if (preferences.edit().putString("sesion", normalizar(correo)).commit()) {
                 refrescar()
@@ -248,6 +334,12 @@ class AuthRepository(context: Context) {
         } catch (_: Exception) {
             "No fue posible acceder. Inténtalo nuevamente."
         }
+    }
+
+    private fun coincideClave(cuenta: JSONObject, clave: String): Boolean {
+        val salt = Base64.getDecoder().decode(cuenta.getString("salt"))
+        val esperado = Base64.getDecoder().decode(cuenta.getString("claveHash"))
+        return MessageDigest.isEqual(esperado, hash(clave, salt))
     }
 
     @Synchronized
@@ -265,7 +357,8 @@ class AuthRepository(context: Context) {
                 cuenta.optString("nombre"), cuenta.optString("correo"),
                 rolDe(cuenta), cuenta.optBoolean("habilitada", true),
                 cuenta.optString("rut"), cuenta.optString("celular"),
-                cuenta.optString("unidad"), contratoDe(cuenta), cuenta.optBoolean("accesoSensible")
+                cuenta.optString("unidad"), contratoDe(cuenta), cuenta.optBoolean("accesoSensible"),
+                cuenta.optString("cargo")
             )
         }
     }
@@ -289,28 +382,36 @@ class AuthRepository(context: Context) {
             return "No puedes deshabilitar al último administrador."
         }
         cuenta.put("habilitada", habilitar)
-        return if (registrarCambio(cuentas, "${solicitante}: ${if (habilitar) "reactivó" else "deshabilitó"} ${normalizar(objetivo)}")) null
-        else "No se pudo actualizar la cuenta."
+        if (!habilitar) cuenta.put("revisionAcceso", cuenta.optLong("revisionAcceso") + 1)
+        if (!registrarCambio(cuentas, "${solicitante}: ${if (habilitar) "reactivó" else "deshabilitó"} ${normalizar(objetivo)}")) {
+            return "No se pudo actualizar la cuenta."
+        }
+        if (!habilitar && biometria.cuenta() == cuenta.optString("id")) biometria.quitar()
+        return null
     }
 
     @Synchronized
     fun cambiarPermisos(
         solicitante: String, objetivo: String, rol: RolDemo,
-        unidad: String, contrato: ContratoDemo, accesoSensible: Boolean
+        unidad: String, contrato: ContratoDemo, accesoSensible: Boolean, cargo: String? = null
     ): String? {
         validarGestion(solicitante, objetivo)?.let { return it }
         if (rol.necesitaUnidad() && unidad.isBlank()) return "Indica la unidad asignada."
+        if (cargo != null && cargo.trim().length > 80) return "El cargo admite hasta 80 caracteres."
         val cuentas = cargarCuentas()
         val cuenta = buscarEn(cuentas, objetivo) ?: return "La cuenta ya no existe."
         if (rolDe(cuenta) == RolDemo.ADMINISTRADOR && cuenta.optBoolean("habilitada", true) &&
             rol != RolDemo.ADMINISTRADOR && numeroAdministradores(cuentas) <= 1
         ) return "Debe quedar al menos un administrador activo."
         val permiso = accesoSensible && rol.admiteDatosSensibles()
+        val cargoAnterior = cuenta.optString("cargo")
+        val cargoNuevo = cargo?.trim() ?: cargoAnterior
         val anterior = "${rolDe(cuenta).etiqueta}, ${cuenta.optString("unidad")}, ${contratoDe(cuenta).etiqueta}, " +
-            "sensibles: ${cuenta.optBoolean("accesoSensible")}"
+            "sensibles: ${cuenta.optBoolean("accesoSensible")}, cargo: ${cargoAnterior.ifBlank { "sin indicar" }}"
         cuenta.put("rol", rol.name).put("unidad", unidad.trim()).put("contrato", contrato.name)
-            .put("accesoSensible", permiso)
-        val nuevo = "${rol.etiqueta}, ${unidad.trim()}, ${contrato.etiqueta}, sensibles: $permiso"
+            .put("accesoSensible", permiso).put("cargo", cargoNuevo)
+        val nuevo = "${rol.etiqueta}, ${unidad.trim()}, ${contrato.etiqueta}, sensibles: $permiso, " +
+            "cargo: ${cargoNuevo.ifBlank { "sin indicar" }}"
         return if (registrarCambio(cuentas, "$solicitante actualizó permisos de $objetivo ($anterior → $nuevo)")) null
         else "No se pudieron actualizar los permisos."
     }
@@ -489,6 +590,8 @@ class AuthRepository(context: Context) {
 
     private fun obtenerCuenta(correo: String): JSONObject? = buscarEn(cargarCuentas(), correo)
 
+    private fun cuentaPorId(id: String): JSONObject? =
+        elementos(cargarCuentas()).firstOrNull { it.optString("id") == id }
     private fun buscarEn(cuentas: JSONArray, correo: String): JSONObject? {
         for (i in 0 until cuentas.length()) {
             val cuenta = cuentas.optJSONObject(i) ?: continue
@@ -499,7 +602,8 @@ class AuthRepository(context: Context) {
 
     private fun usuarioDe(cuenta: JSONObject) = UsuarioDemo(
         cuenta.optString("nombre"), cuenta.optString("correo"), rolDe(cuenta),
-        cuenta.optString("id"), cuenta.optString("unidad"), cuenta.optBoolean("accesoSensible")
+        cuenta.optString("id"), cuenta.optString("unidad"), cuenta.optBoolean("accesoSensible"),
+        cuenta.optString("cargo")
     )
 
     private fun rolDe(cuenta: JSONObject?): RolDemo =

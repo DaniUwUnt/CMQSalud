@@ -3,6 +3,7 @@ package cl.duoc.cmqsalud
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Color
+import android.graphics.Bitmap
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
@@ -18,6 +19,8 @@ import cl.duoc.cmqsalud.data.CMQDatabase
 import cl.duoc.cmqsalud.data.ContratoDemo
 import cl.duoc.cmqsalud.data.DatosRegistroUsuario
 import cl.duoc.cmqsalud.data.DocumentoRepository
+import cl.duoc.cmqsalud.data.EquipoRepository
+import cl.duoc.cmqsalud.data.remote.EnvioEquipo
 import cl.duoc.cmqsalud.data.RolDemo
 import cl.duoc.cmqsalud.model.Documento
 import cl.duoc.cmqsalud.model.ReglasRevision
@@ -33,6 +36,61 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class Hito2InstrumentedTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test
+    fun equipoLocalDistingueSesionDeCuentaHabilitadaYConservaMensajes() = enMemoria { auth, db, archivos ->
+        crearCuentas(auth)
+        val repo = EquipoRepository(archivos, auth, db.equipoDao(), api = null, baseUrl = "")
+        assertNull(auth.cambiarPermisos(SOPORTE, MARTA, RolDemo.FUNCIONARIO, "Salud Norte",
+            ContratoDemo.INDEFINIDO, false, cargo = "Gestora documental"))
+        ingresar(auth, MARTA)
+        val marta = requireNotNull(auth.sesionActual())
+        val integrantes = repo.grupoLocal(marta.id).first().miembros
+        assertEquals(marta.id, integrantes.single { it.enLinea }.id)
+        assertTrue(integrantes.any { it.nombre.contains("Diego") && !it.enLinea })
+        assertEquals("Gestora documental", auth.perfilActual()?.cargo)
+        val mensaje = EnvioEquipo(UUID.randomUUID().toString(), "  Mensaje de ensayo  ")
+        repo.enviarLocal(marta.id, mensaje)
+        repo.enviarLocal(marta.id, mensaje)
+        ingresar(auth, DIEGO)
+        val otro = requireNotNull(auth.sesionActual())
+        val recibido = repo.grupoLocal(otro.id).first().mensajes.single()
+        assertEquals(marta.id, recibido.autorId)
+        assertEquals("Mensaje de ensayo", recibido.texto)
+        assertTrue(repo.grupoLocal(marta.id).first().mensajes.isEmpty())
+        assertTrue(runCatching { repo.enviarLocal(marta.id, mensaje) }.isFailure)
+        ingresar(auth, SOPORTE)
+        assertNull(auth.cambiarEstado(SOPORTE, MARTA, false))
+        val admin = requireNotNull(auth.sesionActual())
+        assertFalse(repo.grupoLocal(admin.id).first().miembros.any { it.id == marta.id })
+    }
+
+    @Test
+    fun fotoEsPrivadaDeLaCuentaYSePuedeQuitar() = enMemoria { auth, _, archivos ->
+        crearCuentas(auth)
+        ingresar(auth, MARTA)
+        val marta = requireNotNull(auth.sesionActual())
+        val imagen = File.createTempFile("foto_perfil_", ".png", archivos.cacheDir)
+        val bitmap = Bitmap.createBitmap(1024, 640, Bitmap.Config.ARGB_8888)
+        try {
+            bitmap.eraseColor(Color.BLUE)
+            imagen.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            assertNull(auth.actualizarFoto(marta.id, Uri.fromFile(imagen)))
+            assertEquals(512, auth.fotoActual(marta.id)?.width)
+            ingresar(auth, DIEGO)
+            assertNull(auth.fotoActual(marta.id))
+            assertNotNull(auth.actualizarFoto(marta.id, null))
+            ingresar(auth, MARTA)
+            assertNotNull(auth.fotoActual(marta.id))
+            assertNull(auth.actualizarFoto(marta.id, null))
+            assertNull(auth.fotoActual(marta.id))
+        } finally {
+            bitmap.recycle()
+            imagen.delete()
+            ingresar(auth, MARTA)
+            auth.actualizarFoto(marta.id, null)
+        }
+    }
 
     @Test
     fun cuentasYPertenenciaRestringenDocumentos() = enMemoria { auth, db, archivos ->
@@ -176,7 +234,7 @@ class Hito2InstrumentedTest {
                 }).build()
             FrameworkSQLiteOpenHelperFactory().create(configuracion).use { it.writableDatabase }
             val db = Room.databaseBuilder(context, CMQDatabase::class.java, nombre)
-                .addMigrations(CMQDatabase.MIGRATION_5_6).build()
+                .addMigrations(CMQDatabase.MIGRATION_5_6, CMQDatabase.MIGRATION_6_7).build()
             try {
                     runBlocking {
                         val contrato = requireNotNull(db.documentoDao().buscarPorId(1))

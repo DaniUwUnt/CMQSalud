@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
@@ -21,6 +22,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material3.Card
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -62,43 +66,71 @@ import cl.duoc.cmqsalud.ui.theme.CMQTurquesa
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
 
 @Composable
-fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit) {
+fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapido: () -> Unit) {
     val estado by viewModel.estado.collectAsStateWithLifecycle()
     var correo by rememberSaveable { mutableStateOf("") }
-    var clave by rememberSaveable { mutableStateOf("") }
+    var clave by remember { mutableStateOf("") }
     var mostrarDialogoRecuperacion by rememberSaveable { mutableStateOf(false) }
 
+    val cuenta = estado.cuentaRapida
     AuthScaffold(titulo = "Bienvenido/a", subtitulo = "Ingresa a tu espacio documental de prueba") {
-        CampoAcceso(
-            valor = correo,
-            onCambio = { correo = it; viewModel.limpiarErrores() },
-            titulo = "Correo electrónico",
-            error = estado.correoError,
-            tipo = KeyboardType.Email
-        )
-        CampoAcceso(
-            valor = clave,
-            onCambio = { clave = it; viewModel.limpiarErrores() },
-            titulo = "Contraseña",
-            error = estado.claveError,
-            contrasena = true
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End
-        ) {
-            TextButton(onClick = { mostrarDialogoRecuperacion = true }) {
-                Text("¿Has olvidado tu contraseña?")
+        if (cuenta != null && !estado.mostrarContrasena) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Hola, ${cuenta.nombre}", style = MaterialTheme.typography.titleLarge)
+                    OutlinedButton(onClick = onAccesoRapido, enabled = !estado.procesando,
+                        modifier = Modifier.fillMaxWidth()) {
+                        Icon(Icons.Outlined.Fingerprint, contentDescription = null)
+                        Text("Ingresar con biometría", Modifier.padding(start = 8.dp))
+                    }
+                    OutlinedButton(onClick = { viewModel.mostrarContrasena(true) },
+                        enabled = !estado.procesando, modifier = Modifier.fillMaxWidth()) {
+                        Text("Usar contraseña")
+                    }
+                    TextButton(onClick = viewModel::quitarBiometria, enabled = !estado.procesando) {
+                        Text("Olvidar acceso rápido")
+                    }
+                }
             }
-        }
-        estado.mensaje?.let { TextoError(it) }
-        Button(
-            onClick = { viewModel.iniciarSesion(correo, clave) },
-            enabled = !estado.procesando,
-            modifier = Modifier.fillMaxWidth().height(50.dp)
-        ) {
-            if (estado.procesando) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
-            else Text("Iniciar sesión")
+            estado.mensaje?.let { TextoError(it) }
+        } else {
+            CampoAcceso(
+                valor = correo,
+                onCambio = { correo = it; viewModel.limpiarErrores() },
+                titulo = "Correo electrónico",
+                error = estado.correoError,
+                tipo = KeyboardType.Email
+            )
+            CampoAcceso(
+                valor = clave,
+                onCambio = { clave = it; viewModel.limpiarErrores() },
+                titulo = "Contraseña",
+                error = estado.claveError,
+                contrasena = true
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = { mostrarDialogoRecuperacion = true }) {
+                    Text("¿Has olvidado tu contraseña?")
+                }
+            }
+            estado.mensaje?.let { TextoError(it) }
+            Button(
+                onClick = { viewModel.iniciarSesion(correo, clave) },
+                enabled = !estado.procesando,
+                modifier = Modifier.fillMaxWidth().height(50.dp)
+            ) {
+                if (estado.procesando) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
+                else Text("Iniciar sesión")
+            }
+            if (cuenta != null) {
+                TextButton(enabled = !estado.procesando, onClick = {
+                    clave = ""
+                    viewModel.mostrarContrasena(false)
+                }) { Text("Volver al acceso rápido") }
+            }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         ClaveUnicaPropuesta()
@@ -140,8 +172,9 @@ fun RegistroUsuarioScreen(viewModel: AuthViewModel, configurar: Boolean, onVolve
     var fijo by rememberSaveable { mutableStateOf("") }
     var region by rememberSaveable { mutableStateOf("") }
     var comuna by rememberSaveable { mutableStateOf("") }
-    var clave by rememberSaveable { mutableStateOf("") }
-    var confirmacion by rememberSaveable { mutableStateOf("") }
+    var clave by remember { mutableStateOf("") }
+    var confirmacion by remember { mutableStateOf("") }
+    var propuestaVerificacion by remember { mutableStateOf(false) }
     var permisos by remember { mutableStateOf(PermisosCuenta(
         rol = if (configurar) RolDemo.ADMINISTRADOR else RolDemo.FUNCIONARIO
     )) }
@@ -205,6 +238,11 @@ fun RegistroUsuarioScreen(viewModel: AuthViewModel, configurar: Boolean, onVolve
         } else {
             CamposPermisos(permisos, errores["unidad"]) { permisos = it; limpiar() }
         }
+        if (configurar) {
+            CampoAcceso(permisos.cargo, { permisos = permisos.copy(cargo = it.take(80)) }, "Cargo (opcional)", null)
+        } else {
+            TextButton(onClick = { propuestaVerificacion = true }) { Text("Ver propuesta de verificación") }
+        }
         Text("* Obligatorio. Solo datos de prueba: no registres RUT ni teléfonos reales.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         estado.mensaje?.let { TextoError(it) }
@@ -213,7 +251,7 @@ fun RegistroUsuarioScreen(viewModel: AuthViewModel, configurar: Boolean, onVolve
                 viewModel.registrar(
                     DatosRegistroUsuario(nombres, apellidoPaterno, apellidoMaterno, rut, correo,
                         "+569$celular", fijo, region, comuna, permisos.rol, permisos.unidad,
-                        permisos.contrato, permisos.sensible), clave, confirmacion, configurar,
+                        permisos.contrato, permisos.sensible, permisos.cargo), clave, confirmacion, configurar,
                     onCreada = { if (!configurar) onVolver() }
                 )
             },
@@ -227,13 +265,26 @@ fun RegistroUsuarioScreen(viewModel: AuthViewModel, configurar: Boolean, onVolve
             Text("Volver")
         }
     }
+    if (propuestaVerificacion) {
+        AlertDialog(
+            onDismissRequest = { propuestaVerificacion = false },
+            title = { Text("Propuesta de verificación de cuenta") },
+            text = {
+                Text("Después del alta por RR. HH., el servicio enviaría un código temporal de un solo uso al correo registrado. El funcionario lo confirmaría en su primer acceso. En el piloto el alta sigue siendo administrativa y el envío está pendiente de integración.")
+            },
+            confirmButton = {
+                TextButton(onClick = { propuestaVerificacion = false }) { Text("Entendido") }
+            }
+        )
+    }
 }
 
 data class PermisosCuenta(
     val rol: RolDemo = RolDemo.FUNCIONARIO,
     val unidad: String = "",
     val contrato: ContratoDemo = ContratoDemo.INDEFINIDO,
-    val sensible: Boolean = false
+    val sensible: Boolean = false,
+    val cargo: String = ""
 )
 
 @Composable
@@ -246,6 +297,7 @@ fun CamposPermisos(permiso: PermisosCuenta, error: String? = null, onCambio: (Pe
     if (permiso.rol.necesitaUnidad()) {
         CampoAcceso(permiso.unidad, { onCambio(permiso.copy(unidad = it.take(80))) }, "Unidad asignada", error)
     }
+    CampoAcceso(permiso.cargo, { onCambio(permiso.copy(cargo = it.take(80))) }, "Cargo (opcional)", null)
     SelectorUbicacion(permiso.contrato.etiqueta, "Contrato", ContratoDemo.entries.map { it.etiqueta }, null,
         onSeleccion = { etiqueta -> onCambio(permiso.copy(contrato = ContratoDemo.entries.first { it.etiqueta == etiqueta })) })
     if (permiso.rol.admiteDatosSensibles()) {
@@ -266,6 +318,7 @@ private fun AuthScaffold(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
+            .imePadding()
             .verticalScroll(rememberScrollState())
     ) {
         Box(

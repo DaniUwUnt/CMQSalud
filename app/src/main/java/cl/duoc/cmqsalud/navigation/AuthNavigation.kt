@@ -9,11 +9,12 @@ import cl.duoc.cmqsalud.ui.screens.RegistroUsuarioScreen
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
 
 @Composable
-fun AuthNavigation(viewModel: AuthViewModel) {
+fun AuthNavigation(viewModel: AuthViewModel, onAccesoRapido: () -> Unit) {
     val navController = rememberNavController()
     NavHost(navController, startDestination = "login") {
         composable("login") {
-            LoginScreen(viewModel = viewModel, onIrRegistro = { navController.navigate("registro_usuario") })
+            LoginScreen(viewModel = viewModel, onAccesoRapido = onAccesoRapido,
+                onIrRegistro = { navController.navigate("registro_usuario") })
         }
         composable("registro_usuario") {
             RegistroUsuarioScreen(viewModel = viewModel, configurar = true, onVolver = { navController.popBackStack() })

@@ -22,8 +22,8 @@ android {
         applicationId = "cl.duoc.cmqsalud"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
-        versionName = "1.9.1-ea3"
+        versionCode = 22
+        versionName = "1.9.2-ev3"
         buildConfigField("String", "CATALOGO_BASE_URL", "\"${catalogoHttps.orEmpty()}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -62,6 +62,7 @@ dependencies {
 
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.activity:activity-compose:1.10.0")
+    implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")

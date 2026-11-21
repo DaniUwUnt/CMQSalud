@@ -1,5 +1,6 @@
 *.iml
 .gradle
+/.kotlin/
 /local.properties
 /.idea/caches
 /.idea/libraries
@@ -25,6 +26,10 @@ app/build
 # Aplicaciones compiladas
 *.apk
 *.aab
+
+# Datos locales del grupo de prueba.
+/api_demo/*.sqlite3*
+__pycache__/
 
 # Documentos temporales de versiones anteriores
 LEEME_*

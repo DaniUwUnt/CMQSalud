@@ -1,10 +1,13 @@
 package cl.duoc.cmqsalud.viewmodel
 
 import android.util.Patterns
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import cl.duoc.cmqsalud.data.AuthRepository
+import cl.duoc.cmqsalud.data.AccesoBiometrico
+import cl.duoc.cmqsalud.data.CuentaRapida
 import cl.duoc.cmqsalud.data.DatosRegistroUsuario
 import cl.duoc.cmqsalud.model.ValidacionRut
 import cl.duoc.cmqsalud.model.RegionesComunasChile
@@ -22,6 +25,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import javax.crypto.Cipher
 
 data class AuthUiState(
     val usuario: UsuarioDemo? = null,
@@ -31,7 +35,10 @@ data class AuthUiState(
     val claveError: String? = null,
     val confirmarError: String? = null,
     val mensaje: String? = null,
-    val erroresRegistro: Map<String, String> = emptyMap()
+    val erroresRegistro: Map<String, String> = emptyMap(),
+    val cuentaRapida: CuentaRapida? = null,
+    val mostrarContrasena: Boolean = false,
+    val versionFoto: Long = 0L
 )
 
 data class AdministracionUiState(
@@ -44,8 +51,11 @@ data class AdministracionUiState(
 enum class AccionAdmin { DESHABILITAR, REACTIVAR }
 
 class AuthViewModel(private val repository: AuthRepository) : ViewModel() {
-    private val _estado = MutableStateFlow(AuthUiState(usuario = repository.sesionActual()))
+    private val _estado = MutableStateFlow(AuthUiState(
+        usuario = repository.sesionInicial(), cuentaRapida = repository.cuentaRapida()
+    ))
     val estado: StateFlow<AuthUiState> = _estado.asStateFlow()
+    private var operacionBiometrica: AccesoBiometrico.Operacion? = null
 
     private val _administracion = MutableStateFlow(AdministracionUiState())
     val administracion: StateFlow<AdministracionUiState> = _administracion.asStateFlow()
@@ -117,6 +127,88 @@ class AuthViewModel(private val repository: AuthRepository) : ViewModel() {
         }
     }
 
+    fun biometriaDisponible() = repository.biometriaDisponible()
+
+    fun mostrarContrasena(mostrar: Boolean) {
+        limpiarErrores()
+        _estado.update { it.copy(mostrarContrasena = mostrar) }
+    }
+
+    fun prepararBiometria(clave: String?, mostrar: (Cipher, Boolean) -> Unit) {
+        if (_estado.value.procesando) return
+        if (!biometriaDisponible()) {
+            _estado.update { it.copy(mensaje = "Configura una biometría compatible en Ajustes de Android o usa tu contraseña.") }
+            return
+        }
+        _estado.update { it.copy(procesando = true, mensaje = null) }
+        viewModelScope.launch {
+            val resultado = withContext(Dispatchers.Default) {
+                runCatching { repository.prepararBiometria(clave) }
+            }
+            resultado.onSuccess { operacion ->
+                operacionBiometrica = operacion
+                runCatching { mostrar(operacion.cipher, operacion.alta) }.onFailure {
+                    cancelarBiometria("No se pudo abrir el diálogo de Android.")
+                }
+            }.onFailure { error ->
+                _estado.update {
+                    it.copy(procesando = false, mensaje = if (error is IllegalArgumentException) {
+                        error.message ?: "Revisa la contraseña."
+                    } else "El acceso rápido no está disponible. Entra con tu contraseña y vuelve a configurarlo.")
+                }
+            }
+        }
+    }
+
+    fun finalizarBiometria(cipher: Cipher?) {
+        val operacion = operacionBiometrica ?: return
+        operacionBiometrica = null
+        viewModelScope.launch {
+            val completa = withContext(Dispatchers.IO) {
+                runCatching { repository.finalizarBiometria(operacion, checkNotNull(cipher)) }
+                    .onFailure { repository.cancelarBiometria(operacion) }.isSuccess
+            }
+            _estado.update {
+                it.copy(procesando = false, usuario = repository.sesionActual(),
+                    cuentaRapida = repository.cuentaRapida(),
+                    mensaje = when {
+                        completa && operacion.alta -> "Acceso biométrico activado en este dispositivo."
+                        completa -> null
+                        else -> "No se pudo confirmar el acceso. Usa tu contraseña y revisa la configuración."
+                    })
+            }
+        }
+    }
+
+    fun cancelarBiometria(mensaje: String? = null, usarContrasena: Boolean = false) {
+        val operacion = operacionBiometrica ?: return
+        operacionBiometrica = null
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { repository.cancelarBiometria(operacion) }
+            _estado.update {
+                it.copy(procesando = false, mensaje = mensaje,
+                    mostrarContrasena = it.mostrarContrasena || (usarContrasena && !operacion.alta))
+            }
+        }
+    }
+
+    fun quitarBiometria() = operar(onResultado = { error ->
+        _estado.update { it.copy(mensaje = error ?: "Acceso rápido desactivado.") }
+    }) {
+        repository.quitarBiometria()
+        null
+    }
+
+    suspend fun fotoActual(id: String) = withContext(Dispatchers.IO) { repository.fotoActual(id) }
+
+    fun actualizarFoto(uri: Uri?, onResultado: (String?) -> Unit) {
+        val usuario = _estado.value.usuario ?: return
+        operar(onResultado = { error ->
+            if (error == null) _estado.update { it.copy(versionFoto = it.versionFoto + 1) }
+            onResultado(error)
+        }) { repository.actualizarFoto(usuario.id, uri) }
+    }
+
     fun requiereConfiguracion() = repository.requiereConfiguracion()
     val solicitudesDatos = repository.cambios.map { repository.solicitudesDatos() }
     val lecturaAvisos = repository.cambios.map { repository.lecturaAvisos() }
@@ -124,10 +216,10 @@ class AuthViewModel(private val repository: AuthRepository) : ViewModel() {
 
     fun cambiarPermisos(
         correo: String, rol: RolDemo, unidad: String, contrato: ContratoDemo, sensible: Boolean,
-        onResultado: (String?) -> Unit
+        cargo: String, onResultado: (String?) -> Unit
     ) = operar(onResultado) {
         val responsable = repository.sesionActual() ?: error("Inicia sesión.")
-        repository.cambiarPermisos(responsable.correo, correo, rol, unidad, contrato, sensible)
+        repository.cambiarPermisos(responsable.correo, correo, rol, unidad, contrato, sensible, cargo)
     }
 
     fun guardarContacto(correo: String, celular: String, fijo: String, onResultado: (String?) -> Unit) =
@@ -146,7 +238,9 @@ class AuthViewModel(private val repository: AuthRepository) : ViewModel() {
             val error = withContext(Dispatchers.IO) {
                 runCatching(accion).getOrElse { it.message ?: "No se pudo guardar el cambio." }
             }
-            _estado.update { it.copy(procesando = false, usuario = repository.sesionActual()) }
+            _estado.update {
+                it.copy(procesando = false, usuario = repository.sesionActual(), cuentaRapida = repository.cuentaRapida())
+            }
             if (error == null && _estado.value.usuario?.rol == RolDemo.ADMINISTRADOR) actualizarCuentasAdmin()
             onResultado(error)
         }
@@ -211,9 +305,15 @@ class AuthViewModel(private val repository: AuthRepository) : ViewModel() {
 
 
     fun cerrarSesion() {
+        if (_estado.value.procesando) return
         repository.cerrarSesion()
-        _estado.value = AuthUiState()
+        _estado.value = AuthUiState(cuentaRapida = repository.cuentaRapida())
         _administracion.value = AdministracionUiState()
+    }
+
+    override fun onCleared() {
+        operacionBiometrica?.let(repository::cancelarBiometria)
+        super.onCleared()
     }
 }
 

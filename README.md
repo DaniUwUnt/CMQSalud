@@ -2,6 +2,8 @@
 
 ## Experiencia de Aprendizaje 3
 
+La versión 1.9.2-ev3 agrega la pestaña **Equipo**, fotos de perfil y acceso biométrico voluntario. La [guía de usuarios y equipo](docs/EV3_USUARIOS_Y_EQUIPO.md) contiene los recorridos y la configuración del grupo compartido de prueba.
+
 La versión 1.9.1-ea3 consulta los tipos de documento de **Nuevo** mediante Retrofit y agrega pruebas JUnit al proyecto. Consulta [la integración, la demostración y el fallo de RUT corregido](docs/EA3_CATALOGO_Y_PRUEBAS.md).
 
 ## Hito 2 de Vinculación con el Medio

@@ -1,0 +1,155 @@
+"""Sala privada de demostración, con invitaciones individuales y presencia temporal."""
+
+from contextlib import contextmanager
+from hashlib import sha256
+from http import HTTPStatus
+import secrets
+import sqlite3
+import time
+import uuid
+
+
+PRESENCIA_SEGUNDOS = 35
+INVITACION_SEGUNDOS = 20 * 60
+
+
+class ErrorEquipo(Exception):
+    def __init__(self, estado: HTTPStatus, mensaje: str):
+        super().__init__(mensaje)
+        self.estado = estado
+
+
+def huella(texto: str) -> str:
+    return sha256(texto.encode("utf-8")).hexdigest()
+
+
+def texto(datos: dict, campo: str, minimo: int, maximo: int) -> str:
+    valor = datos.get(campo)
+    if isinstance(valor, str) and minimo <= len(valor.strip()) <= maximo:
+        return valor.strip()
+    raise ErrorEquipo(HTTPStatus.BAD_REQUEST, f"Revisa el campo {campo}.")
+
+
+class Equipo:
+    def __init__(self, ruta, ahora=time.time):
+        self.ruta = ruta
+        self.ahora = ahora
+        with self.conexion() as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS invitaciones (
+                    codigo TEXT PRIMARY KEY,
+                    vence REAL NOT NULL,
+                    usada INTEGER NOT NULL DEFAULT 0
+                );
+                CREATE TABLE IF NOT EXISTS integrantes (
+                    id TEXT PRIMARY KEY,
+                    token TEXT UNIQUE,
+                    nombre TEXT NOT NULL,
+                    cargo TEXT NOT NULL,
+                    presente_hasta REAL NOT NULL DEFAULT 0
+                );
+                CREATE TABLE IF NOT EXISTS mensajes (
+                    orden INTEGER PRIMARY KEY,
+                    id TEXT NOT NULL,
+                    integrante TEXT NOT NULL REFERENCES integrantes (id),
+                    texto TEXT NOT NULL,
+                    fecha INTEGER NOT NULL,
+                    UNIQUE (integrante, id)
+                );
+            """)
+
+    @contextmanager
+    def conexion(self):
+        db = sqlite3.connect(self.ruta)
+        try:
+            db.row_factory = sqlite3.Row
+            db.execute("PRAGMA foreign_keys = ON")
+            with db:
+                yield db
+        finally:
+            db.close()
+
+    def invitar(self, cantidad: int) -> list[str]:
+        codigos = [secrets.token_urlsafe(15) for _ in range(cantidad)]
+        with self.conexion() as db:
+            db.executemany("INSERT INTO invitaciones(codigo, vence) VALUES (?, ?)", [
+                (huella(codigo), self.ahora() + INVITACION_SEGUNDOS) for codigo in codigos
+            ])
+        return codigos
+
+    def unirse(self, datos: dict) -> dict:
+        codigo = texto(datos, "codigo", 1, 64)
+        nombre = texto(datos, "nombre", 1, 60)
+        cargo = texto(datos, "cargo", 0, 80)
+        identidad = str(uuid.uuid4())
+        token = secrets.token_urlsafe(32)
+        with self.conexion() as db:
+            usada = db.execute(
+                "UPDATE invitaciones SET usada = 1 WHERE codigo = ? AND vence > ? AND usada = 0",
+                (huella(codigo), self.ahora())
+            )
+            if usada.rowcount != 1:
+                raise ErrorEquipo(HTTPStatus.FORBIDDEN, "Invitación inválida, vencida o usada.")
+            db.execute("INSERT INTO integrantes (id, token, nombre, cargo) VALUES (?, ?, ?, ?)",
+                       (identidad, huella(token), nombre, cargo))
+        return {"id": identidad, "token": token}
+
+    def integrante(self, db, autorizacion: str) -> str:
+        tipo, _, token = autorizacion.partition(" ")
+        fila = None
+        if tipo == "Bearer" and 1 <= len(token) <= 96:
+            fila = db.execute("SELECT id FROM integrantes WHERE token = ?", (huella(token),)).fetchone()
+        if fila is None:
+            raise ErrorEquipo(HTTPStatus.UNAUTHORIZED, "Se necesita una invitación válida.")
+        return fila["id"]
+
+    def consultar(self, autorizacion: str) -> dict:
+        with self.conexion() as db:
+            db.execute("BEGIN")
+            self.integrante(db, autorizacion)
+            return self.grupo(db)
+
+    def presencia(self, autorizacion: str, datos: dict):
+        en_linea = datos.get("enLinea")
+        if not isinstance(en_linea, bool):
+            raise ErrorEquipo(HTTPStatus.BAD_REQUEST, "Revisa el estado de presencia.")
+        with self.conexion() as db:
+            db.execute("BEGIN IMMEDIATE")
+            identidad = self.integrante(db, autorizacion)
+            vence = self.ahora() + PRESENCIA_SEGUNDOS if en_linea else 0
+            db.execute("UPDATE integrantes SET presente_hasta = ? WHERE id = ?", (vence, identidad))
+
+    def enviar(self, autorizacion: str, datos: dict) -> dict:
+        identificador = texto(datos, "id", 36, 36)
+        try:
+            identificador = str(uuid.UUID(identificador))
+        except ValueError:
+            raise ErrorEquipo(HTTPStatus.BAD_REQUEST, "Identificador de mensaje incorrecto.") from None
+        mensaje = texto(datos, "texto", 1, 500)
+        with self.conexion() as db:
+            db.execute("BEGIN IMMEDIATE")
+            identidad = self.integrante(db, autorizacion)
+            db.execute("""
+                INSERT INTO mensajes (id, integrante, texto, fecha) VALUES (?, ?, ?, ?)
+                ON CONFLICT (integrante, id) DO NOTHING
+            """, (identificador, identidad, mensaje, int(self.ahora() * 1000)))
+            return self.grupo(db)
+
+    def salir(self, autorizacion: str):
+        with self.conexion() as db:
+            db.execute("BEGIN IMMEDIATE")
+            identidad = self.integrante(db, autorizacion)
+            db.execute("UPDATE integrantes SET token = NULL, presente_hasta = 0 WHERE id = ?", (identidad,))
+
+    def grupo(self, db) -> dict:
+        miembro = db.execute("""
+            SELECT id, nombre, cargo, presente_hasta > ? AS enLinea FROM integrantes
+            WHERE token IS NOT NULL ORDER BY enLinea DESC, nombre COLLATE NOCASE
+        """, (self.ahora(),))
+        miembros = [dict(fila, enLinea=bool(fila["enLinea"])) for fila in miembro]
+        mensajes = db.execute("""
+            SELECT m.id, m.integrante AS autorId, i.nombre AS autor, m.texto, m.fecha
+            FROM mensajes m JOIN integrantes i ON i.id = m.integrante
+            ORDER BY m.orden DESC LIMIT 100
+        """)
+        return {"miembros": miembros, "mensajes": [dict(fila) for fila in mensajes]}

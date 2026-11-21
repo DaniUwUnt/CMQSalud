@@ -7,9 +7,18 @@ import java.util.concurrent.TimeUnit
 
 object RetrofitCatalogo {
     fun crearServicio(baseUrl: String): CatalogoApiService {
+        return crear(baseUrl, seguirRedirecciones = true).create(CatalogoApiService::class.java)
+    }
+
+    fun crearEquipo(baseUrl: String): EquipoApiService {
+        return crear(baseUrl, seguirRedirecciones = false).create(EquipoApiService::class.java)
+    }
+
+    private fun crear(baseUrl: String, seguirRedirecciones: Boolean): Retrofit {
         val cliente = OkHttpClient.Builder()
             .connectTimeout(3, TimeUnit.SECONDS)
             .callTimeout(7, TimeUnit.SECONDS)
+            .followRedirects(seguirRedirecciones)
             .build()
 
         return Retrofit.Builder()
@@ -17,6 +26,5 @@ object RetrofitCatalogo {
             .client(cliente)
             .addConverterFactory(GsonConverterFactory.create())
             .build()
-            .create(CatalogoApiService::class.java)
     }
 }

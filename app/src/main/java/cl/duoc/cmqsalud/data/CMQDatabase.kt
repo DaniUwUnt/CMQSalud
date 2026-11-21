@@ -9,14 +9,16 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import cl.duoc.cmqsalud.model.Documento
 import cl.duoc.cmqsalud.model.CambioDocumento
 import cl.duoc.cmqsalud.model.EventoAuditoriaDocumento
+import cl.duoc.cmqsalud.model.MensajeEquipo
 
 @Database(
-    entities = [Documento::class, EventoAuditoriaDocumento::class, CambioDocumento::class],
-    version = 6,
+    entities = [Documento::class, EventoAuditoriaDocumento::class, CambioDocumento::class, MensajeEquipo::class],
+    version = 7,
     exportSchema = false
 )
 abstract class CMQDatabase : RoomDatabase() {
     abstract fun documentoDao(): DocumentoDao
+    abstract fun equipoDao(): EquipoDao
 
     companion object {
         @Volatile private var INSTANCE: CMQDatabase? = null
@@ -102,10 +104,24 @@ abstract class CMQDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS mensajes_equipo (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        autorId TEXT NOT NULL,
+                        autor TEXT NOT NULL,
+                        texto TEXT NOT NULL,
+                        fecha INTEGER NOT NULL
+                    )
+                """.trimIndent())
+            }
+        }
+
         fun getInstance(context: Context): CMQDatabase = INSTANCE ?: synchronized(this) {
             INSTANCE ?: Room.databaseBuilder(
                 context.applicationContext, CMQDatabase::class.java, "cmq_salud.db"
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                 .build().also { INSTANCE = it }
         }
     }

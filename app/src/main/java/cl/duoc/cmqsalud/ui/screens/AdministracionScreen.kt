@@ -90,7 +90,7 @@ fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrir
                     fontWeight = FontWeight.SemiBold)
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ResumenAdmin("Total", admin.cuentas.size, Modifier.weight(1f))
-                    ResumenAdmin("Activas", admin.cuentas.count { it.habilitada }, Modifier.weight(1f))
+                    ResumenAdmin("Habilitadas", admin.cuentas.count { it.habilitada }, Modifier.weight(1f))
                     ResumenAdmin("Admin", admin.cuentas.count { it.rol == RolDemo.ADMINISTRADOR }, Modifier.weight(1f))
                 }
             }
@@ -216,7 +216,7 @@ fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrir
     }
     editarPermisos?.let { cuenta ->
         var seleccion by remember(cuenta.correo) { mutableStateOf(PermisosCuenta(
-            cuenta.rol, cuenta.unidad, cuenta.contrato, cuenta.accesoSensible
+            cuenta.rol, cuenta.unidad, cuenta.contrato, cuenta.accesoSensible, cuenta.cargo
         )) }
         var mensaje by remember(cuenta.correo) { mutableStateOf<String?>(null) }
         val procesando = autenticacion.procesando
@@ -233,7 +233,7 @@ fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrir
             confirmButton = {
                 TextButton(enabled = !procesando, onClick = {
                     viewModel.cambiarPermisos(cuenta.correo, seleccion.rol, seleccion.unidad, seleccion.contrato,
-                        seleccion.sensible) { error -> if (error == null) editarPermisos = null else mensaje = error }
+                        seleccion.sensible, seleccion.cargo) { error -> if (error == null) editarPermisos = null else mensaje = error }
                 }) { Text("Guardar permisos") }
             },
             dismissButton = { TextButton(enabled = !procesando, onClick = { editarPermisos = null }) { Text("Cancelar") } }
@@ -287,9 +287,10 @@ private fun CuentaAdminCard(
             Row(horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 EtiquetaCuenta(cuenta.rol.etiqueta)
-                EtiquetaCuenta(if (cuenta.habilitada) "Activa" else "Bloqueada")
+                EtiquetaCuenta(if (cuenta.habilitada) "Habilitada" else "Bloqueada")
                 if (esPropia) EtiquetaCuenta("Tú")
             }
+            if (cuenta.cargo.isNotBlank()) Text(cuenta.cargo, style = MaterialTheme.typography.bodyMedium)
             if (esPropia) {
                 Text("Tu cuenta está protegida frente a cambios administrativos.",
                     style = MaterialTheme.typography.bodySmall,
