@@ -3,13 +3,11 @@ package cl.duoc.cmqsalud.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -26,20 +24,22 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cl.duoc.cmqsalud.data.AdjuntoUtils
 import cl.duoc.cmqsalud.model.ReglasRevision
 import cl.duoc.cmqsalud.model.CambioDocumento
+import cl.duoc.cmqsalud.model.AdjuntoDocumento
 import cl.duoc.cmqsalud.ui.components.AppHeader
+import cl.duoc.cmqsalud.ui.components.MiniaturaAdjunto
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -70,9 +70,13 @@ fun DetalleDocumentoScreen(
     var eliminando by remember { mutableStateOf(false) }
     var errorAlEliminar by remember { mutableStateOf<String?>(null) }
     var errorAlAbrir by remember { mutableStateOf<String?>(null) }
+    var uriParaExportar by rememberSaveable(id) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val exportarPdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { destino ->
-        val origen = documento?.adjuntoUri
+        val origen = uriParaExportar?.takeIf { uri ->
+            documento?.takeUnless { it.soloEstado }?.archivos()?.any { it.uri == uri } == true
+        }
+        uriParaExportar = null
         if (origen != null && destino != null) {
             scope.launch {
                 val guardado = withContext(Dispatchers.IO) {
@@ -93,11 +97,8 @@ fun DetalleDocumentoScreen(
     var revisando by remember { mutableStateOf(false) }
     var resultadoRevision by remember { mutableStateOf<String?>(null) }
 
-    val imagen by produceState<android.graphics.Bitmap?>(null, documento?.adjuntoUri) {
-        val uri = documento?.adjuntoUri
-        value = if (uri == null) null else withContext(Dispatchers.IO) {
-            AdjuntoUtils.miniatura(context, uri)
-        }
+    val abrirAdjunto: (AdjuntoDocumento) -> Unit = {
+        errorAlAbrir = AdjuntoUtils.abrir(context, it.uri, it.nombre)
     }
 
     Scaffold(topBar = { AppHeader(titulo = "Detalle del documento", subtitulo = "Consulta y acciones") }) { padding ->
@@ -132,41 +133,24 @@ fun DetalleDocumentoScreen(
                             }
                             Text("Fecha de creación: ${formatearFecha(actual.fechaCarga)}")
                             Text("Última modificación: ${formatearFecha(actual.fechaModificacion)}")
-                            Text("Adjunto: ${actual.adjuntoNombre ?: "Sin adjunto"}")
+                            if (actual.archivos().isEmpty()) Text("Sin adjuntos")
                         }
                     }
                 }
-                if (actual.adjuntoUri != null) {
-                    imagen?.let { bitmap ->
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Image(
-                                bitmap = bitmap.asImageBitmap(),
-                                contentDescription = "Fotografía adjunta al documento",
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxWidth().height(220.dp)
-                            )
+                val archivos = actual.archivos()
+                if (!actual.soloEstado && archivos.isNotEmpty()) {
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Adjuntos (${archivos.size})", style = MaterialTheme.typography.titleMedium)
+                            ListaAdjuntosDetalle(archivos, abrirAdjunto, onExportarPdf = {
+                                uriParaExportar = it.uri
+                                exportarPdf.launch(if (it.nombre.endsWith(".pdf", true)) it.nombre else "${it.nombre}.pdf")
+                            })
                         }
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            errorAlAbrir = AdjuntoUtils.abrir(context, actual.adjuntoUri, actual.adjuntoNombre)
-                        },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text("Abrir adjunto")
-                    }
-                    if (actual.adjuntoNombre?.endsWith(".pdf", ignoreCase = true) == true) {
-                        OutlinedButton(
-                            onClick = { exportarPdf.launch(actual.adjuntoNombre) },
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("Descargar copia PDF") }
                     }
                 }
                 pendiente?.let {
-                    TarjetaVersion(it, esPendiente = true) {
-                        errorAlAbrir = AdjuntoUtils.abrir(context, it.propuesta.adjuntoUri ?: return@TarjetaVersion,
-                            it.propuesta.adjuntoNombre)
-                    }
+                    TarjetaVersion(it, esPendiente = true, onAbrir = abrirAdjunto)
                 }
                 if (viewModel.puedeRevisar(actual) &&
                     (pendiente != null || actual.estado == ReglasRevision.PENDIENTE)) {
@@ -227,15 +211,7 @@ fun DetalleDocumentoScreen(
                         Text(if (versionesExpandidas) "Ocultar versiones" else "Historial de versiones (${resueltas.size})")
                     }
                     if (versionesExpandidas) resueltas.forEach { cambio ->
-                        TarjetaVersion(cambio, esPendiente = false) {
-                            errorAlAbrir = AdjuntoUtils.abrir(context, cambio.propuesta.adjuntoUri ?: return@TarjetaVersion,
-                                cambio.propuesta.adjuntoNombre)
-                        }
-                        cambio.anterior.adjuntoUri?.let { uri ->
-                            TextButton(onClick = { errorAlAbrir = AdjuntoUtils.abrir(context, uri, cambio.anterior.adjuntoNombre) }) {
-                                Text("Abrir adjunto de la versión anterior")
-                            }
-                        }
+                        TarjetaVersion(cambio, esPendiente = false, onAbrir = abrirAdjunto)
                     }
                 }
                 if (!actual.soloEstado) {
@@ -328,7 +304,7 @@ fun DetalleDocumentoScreen(
 }
 
 @Composable
-private fun TarjetaVersion(cambio: CambioDocumento, esPendiente: Boolean, onAbrir: () -> Unit) {
+private fun TarjetaVersion(cambio: CambioDocumento, esPendiente: Boolean, onAbrir: (AdjuntoDocumento) -> Unit) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text(if (esPendiente) "Corrección pendiente" else "Solicitud #${cambio.id} · ${cambio.estado}",
@@ -341,8 +317,37 @@ private fun TarjetaVersion(cambio: CambioDocumento, esPendiente: Boolean, onAbri
                 style = MaterialTheme.typography.bodySmall)
             cambio.fechaRevision?.let { Text("Revisión de ${cambio.revisorNombre} · ${formatearFecha(it)}") }
             if (cambio.motivo.isNotBlank()) Text("Motivo: ${cambio.motivo}")
-            if (cambio.propuesta.adjuntoUri != null) {
-                TextButton(onClick = onAbrir) { Text("Abrir adjunto de la propuesta") }
+            val propuesta = cambio.propuesta.archivos()
+            if (propuesta.isNotEmpty()) {
+                Text("Adjuntos de la propuesta", style = MaterialTheme.typography.labelLarge)
+                ListaAdjuntosDetalle(propuesta, onAbrir)
+            }
+            val anteriores = cambio.anterior.archivos()
+            if (!esPendiente && anteriores.isNotEmpty()) {
+                Text("Adjuntos de la versión anterior", style = MaterialTheme.typography.labelLarge)
+                ListaAdjuntosDetalle(anteriores, onAbrir)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ListaAdjuntosDetalle(
+    archivos: List<AdjuntoDocumento>,
+    onAbrir: (AdjuntoDocumento) -> Unit,
+    onExportarPdf: ((AdjuntoDocumento) -> Unit)? = null
+) {
+    archivos.forEach { archivo ->
+        key(archivo.uri) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                MiniaturaAdjunto(archivo)
+                Column(Modifier.weight(1f)) {
+                    Text(archivo.nombre, style = MaterialTheme.typography.bodyMedium)
+                    TextButton(onClick = { onAbrir(archivo) }) { Text("Abrir adjunto") }
+                    if (onExportarPdf != null && (archivo.nombre.endsWith(".pdf", true) ||
+                            Uri.parse(archivo.uri).lastPathSegment?.endsWith(".pdf", true) == true)
+                    ) TextButton(onClick = { onExportarPdf(archivo) }) { Text("Descargar copia PDF") }
+                }
             }
         }
     }

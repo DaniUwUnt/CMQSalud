@@ -1,5 +1,6 @@
 package cl.duoc.cmqsalud.navigation
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material.icons.Icons
@@ -19,7 +20,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,10 +79,16 @@ fun AppNavigation(
     authViewModel: AuthViewModel,
     catalogoFactory: CatalogoViewModelFactory,
     equipoViewModel: EquipoViewModel,
+    servidor: String,
+    onConfigurarServidor: () -> Unit,
     onActivarBiometria: (String) -> Unit,
     onCerrarSesion: () -> Unit
 ) {
     var confirmarSalida by remember { mutableStateOf(false) }
+    val equipoActual by rememberUpdatedState(equipoViewModel)
+    val servidorActual by rememberUpdatedState(servidor)
+    val fabricaCatalogo by rememberUpdatedState(catalogoFactory)
+    val configurar by rememberUpdatedState(onConfigurarServidor)
     val entrada by navController.currentBackStackEntryAsState()
     val rutaActual = entrada?.destination?.route
     val rolUsuario = usuario.rol
@@ -146,6 +155,10 @@ fun AppNavigation(
             modifier = Modifier.padding(innerPadding)
         ) {
             composable(Routes.HOME) {
+                val sesion by authViewModel.estado.collectAsStateWithLifecycle()
+                val foto by produceState<Bitmap?>(null, usuario.id, sesion.versionFoto) {
+                    value = authViewModel.fotoActual(usuario.id)
+                }
                 val leidos by authViewModel.lecturaAvisos.collectAsStateWithLifecycle(initialValue = 0L)
                 val datos by authViewModel.solicitudesDatos.collectAsStateWithLifecycle(initialValue = emptyList())
                 val seguimiento by viewModel.seguimiento.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -156,6 +169,7 @@ fun AppNavigation(
                 HomeScreen(
                     viewModel = viewModel,
                     nombreUsuario = usuario.nombre,
+                    fotoPerfil = foto,
                     rol = rolUsuario,
                     onCerrarSesion = { confirmarSalida = true },
                     onAbrirDocumentos = { irPestana(Routes.DOCUMENTOS) },
@@ -185,7 +199,7 @@ fun AppNavigation(
                     onSeguimiento = { navController.navigate(Routes.SEGUIMIENTO) })
             }
             composable(Routes.EQUIPO) {
-                EquipoScreen(equipoViewModel)
+                EquipoScreen(equipoActual, onConfigurarServidor = configurar)
             }
             composable(Routes.SEGUIMIENTO) {
                 SeguimientoScreen(usuario, authViewModel, viewModel,
@@ -196,10 +210,11 @@ fun AppNavigation(
                 AuditoriaScreen(viewModel, onVolver = { navController.popBackStack() }, mostrarPapelera = true)
             }
             if (cargaPermitida) composable(Routes.REGISTRO) {
-                val catalogo: CatalogoViewModel = viewModel(factory = catalogoFactory)
+                val catalogo: CatalogoViewModel = viewModel(key = "catalogo-$servidorActual", factory = fabricaCatalogo)
                 RegistroDocumentoScreen(
                     viewModel = viewModel,
                     catalogoViewModel = catalogo,
+                    onConfigurarServidor = configurar,
                     onVolver = { irPestana(Routes.DOCUMENTOS) }
                 )
             }

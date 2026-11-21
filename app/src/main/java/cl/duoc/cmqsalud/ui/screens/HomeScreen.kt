@@ -1,5 +1,6 @@
 package cl.duoc.cmqsalud.ui.screens
 
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -56,6 +57,7 @@ import cl.duoc.cmqsalud.model.Documento
 import cl.duoc.cmqsalud.model.FiltrosDocumentos
 import cl.duoc.cmqsalud.model.ReglasRevision
 import cl.duoc.cmqsalud.ui.components.DocumentoCard
+import cl.duoc.cmqsalud.ui.components.AvatarPerfil
 import cl.duoc.cmqsalud.ui.theme.CMQAzulProfundo
 import cl.duoc.cmqsalud.ui.theme.CMQTurquesa
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
@@ -65,6 +67,7 @@ import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
 fun HomeScreen(
     viewModel: DocumentoViewModel,
     nombreUsuario: String,
+    fotoPerfil: Bitmap? = null,
     rol: RolDemo,
     onCerrarSesion: () -> Unit,
     onAbrirAdmin: (() -> Unit)? = null,
@@ -94,7 +97,8 @@ fun HomeScreen(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.94f), modifier = Modifier.size(58.dp)) {
+                            if (fotoPerfil != null) AvatarPerfil(nombreUsuario, fotoPerfil, 58.dp)
+                            else Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.94f), modifier = Modifier.size(58.dp)) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
                                         primerNombre.take(1).uppercase(),

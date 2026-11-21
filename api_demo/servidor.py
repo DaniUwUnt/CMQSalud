@@ -47,7 +47,7 @@ def crear_handler(demora: float, escenario: str, equipo=None):
         def leer_json(self):
             try:
                 longitud = int(self.headers.get("Content-Length", "0"))
-                if not 0 < longitud <= 8192:
+                if not 0 < longitud <= 32_768:
                     raise ValueError()
                 datos = json.loads(self.rfile.read(longitud))
                 if isinstance(datos, dict):

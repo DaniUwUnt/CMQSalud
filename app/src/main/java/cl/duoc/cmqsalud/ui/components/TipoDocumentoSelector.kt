@@ -28,9 +28,10 @@ fun TipoDocumentoSelector(
     seleccionado: String,
     error: String?,
     opciones: List<OpcionTipoDocumental>,
+    tieneServidor: Boolean,
     onSeleccionar: (String) -> Unit,
     onRecargar: () -> Unit,
-    onUsarLocal: () -> Unit
+    onConfigurarServidor: () -> Unit
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Text("Tipo de documento", style = MaterialTheme.typography.titleMedium)
@@ -45,10 +46,8 @@ fun TipoDocumentoSelector(
             }
             is CatalogoUiState.Error -> {
                 Text(estado.mensaje, color = MaterialTheme.colorScheme.error)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(onClick = onRecargar) { Text("Reintentar") }
-                    TextButton(onClick = onUsarLocal) { Text("Usar catálogo local") }
-                }
+                Text("Catálogo local disponible", style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary)
             }
             is CatalogoUiState.Datos -> {
                 Text(
@@ -56,31 +55,36 @@ fun TipoDocumentoSelector(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
-                if (opciones.isEmpty()) Text("No hay tipos disponibles para este perfil.")
-                Column(Modifier.selectableGroup()) {
-                    opciones.forEach { opcion ->
-                        val nombre = opcion.tipo.nombre
-                        Row(
-                            modifier = Modifier.fillMaxWidth()
-                                .selectable(seleccionado == nombre, role = Role.RadioButton) { onSeleccionar(nombre) }
-                                .padding(vertical = 9.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(selected = seleccionado == nombre, onClick = null)
-                            Column {
-                                Text(nombre)
-                                opcion.descripcion?.let {
-                                    Text(it, style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+            }
+        }
+        if (estado != CatalogoUiState.Cargando) {
+            if (opciones.isEmpty()) Text("No hay tipos disponibles para este perfil.")
+            Column(Modifier.selectableGroup()) {
+                opciones.forEach { opcion ->
+                    val nombre = opcion.tipo.nombre
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .selectable(seleccionado == nombre, role = Role.RadioButton) { onSeleccionar(nombre) }
+                            .padding(vertical = 9.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = seleccionado == nombre, onClick = null)
+                        Column {
+                            Text(nombre)
+                            opcion.descripcion?.let {
+                                Text(it, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                     }
                 }
-                TextButton(onClick = onRecargar) { Text("Consultar catálogo") }
+            }
+            if (tieneServidor) TextButton(onClick = onRecargar) {
+                Text(if (estado is CatalogoUiState.Error) "Reintentar" else "Actualizar catálogo")
             }
         }
+        TextButton(onClick = onConfigurarServidor) { Text("Configurar servidor") }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
     }
 }

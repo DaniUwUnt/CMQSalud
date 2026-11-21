@@ -3,6 +3,7 @@ package cl.duoc.cmqsalud.data
 import android.content.Context
 import android.net.Uri
 import cl.duoc.cmqsalud.model.MiembroEquipo
+import cl.duoc.cmqsalud.model.ContrasenaRegistro
 import javax.crypto.Cipher
 import android.util.Patterns
 import cl.duoc.cmqsalud.model.ValidacionRut
@@ -194,6 +195,7 @@ class AuthRepository(context: Context) {
         if (sesionActual()?.id != id) return "Inicia sesión para cambiar tu foto."
         return try {
             if (uri == null) fotos.quitar(id) else fotos.guardar(id, uri)
+            registrarCambioFoto()
             null
         } catch (_: Exception) {
             "No se pudo guardar esta imagen. Elige otra foto."
@@ -201,11 +203,23 @@ class AuthRepository(context: Context) {
     }
 
     @Synchronized
+    private fun registrarCambioFoto() = refrescar()
+
+    internal fun avatarEquipo(visor: String, integrante: String): String? =
+        if (sesionActual()?.id == visor) fotos.miniatura(integrante) else null
+
+    @Synchronized
+    internal fun rolesEquipo(visor: String): Map<String, String> =
+        if (sesionActual()?.id == visor) elementos(cargarCuentas()).associate {
+            it.getString("id") to rolDe(it).name
+        } else emptyMap()
+
+    @Synchronized
     fun directorioLocal(id: String): List<MiembroEquipo> {
         if (sesionActual()?.id != id) return emptyList()
         return elementos(cargarCuentas()).filter { it.optBoolean("habilitada", true) }.map { cuenta ->
             val usuario = usuarioDe(cuenta)
-            MiembroEquipo(usuario.id, usuario.nombre, usuario.cargo, usuario.id == id)
+            MiembroEquipo(usuario.id, usuario.nombre, usuario.cargo, usuario.id == id, usuario.rol.name)
         }.sortedWith(compareByDescending<MiembroEquipo> { it.enLinea }.thenBy { it.nombre.lowercase(Locale.ROOT) })
     }
 
@@ -250,10 +264,10 @@ class AuthRepository(context: Context) {
         val rol = if (configurar) RolDemo.ADMINISTRADOR else datos.rol
         if (rol.necesitaUnidad() && datos.unidad.isBlank()) return "Indica la unidad asignada."
         if (datos.cargo.trim().length > 80) return "El cargo admite hasta 80 caracteres."
+        if (!ContrasenaRegistro.valida(clave)) return ContrasenaRegistro.REQUISITOS
         if (datos.nombres.trim().length < 2 || !ValidacionRut.valido(datos.rut) ||
-            !Patterns.EMAIL_ADDRESS.matcher(datos.correo.trim()).matches() ||
-            clave.length < 8 || !clave.any(Char::isDigit) || !clave.any(Char::isLetter)
-        ) return "Revisa los datos de identificación y acceso." 
+            !Patterns.EMAIL_ADDRESS.matcher(datos.correo.trim()).matches()
+        ) return "Revisa los datos de identificación y acceso."
         val normalized = normalizar(datos.correo)
         val cuentasPrevias = cargarCuentas()
         if (buscarEn(cuentasPrevias, normalized) != null) return "Este correo ya está registrado en el piloto."
@@ -321,11 +335,22 @@ class AuthRepository(context: Context) {
     @Synchronized
     fun iniciarSesion(correo: String, clave: String): String? {
         val cuenta = obtenerCuenta(normalizar(correo)) ?: return "Correo o contraseña incorrectos."
+        return autenticar(cuenta, clave, "Correo o contraseña incorrectos.")
+    }
+
+    @Synchronized
+    fun iniciarSesionRecordada(id: String, clave: String): String? {
+        val cuenta = id.takeIf { it == biometria.cuenta() }?.let(::cuentaPorId)
+            ?: return "Esta cuenta ya no está recordada. Elige Usar otra cuenta."
+        return autenticar(cuenta, clave, "La contraseña no es correcta.")
+    }
+
+    private fun autenticar(cuenta: JSONObject, clave: String, errorClave: String): String? {
         if (!cuenta.optBoolean("habilitada", true)) return "Cuenta deshabilitada. Contacta al administrador."
         return try {
             if (!coincideClave(cuenta, clave)) {
-                "Correo o contraseña incorrectos."
-            } else if (preferences.edit().putString("sesion", normalizar(correo)).commit()) {
+                errorClave
+            } else if (preferences.edit().putString("sesion", cuenta.getString("correo")).commit()) {
                 refrescar()
                 null
             } else {

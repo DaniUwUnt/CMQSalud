@@ -1,6 +1,8 @@
 """Sala privada de demostración, con invitaciones individuales y presencia temporal."""
 
 from contextlib import contextmanager
+from base64 import b64decode
+from binascii import Error as ErrorBase64
 from hashlib import sha256
 from http import HTTPStatus
 import secrets
@@ -11,6 +13,7 @@ import uuid
 
 PRESENCIA_SEGUNDOS = 35
 INVITACION_SEGUNDOS = 20 * 60
+ROLES = {"ADMINISTRADOR", "FUNCIONARIO", "JEFATURA", "ADMINISTRATIVO", "RECURSOS_HUMANOS"}
 
 
 class ErrorEquipo(Exception):
@@ -30,6 +33,23 @@ def texto(datos: dict, campo: str, minimo: int, maximo: int) -> str:
     raise ErrorEquipo(HTTPStatus.BAD_REQUEST, f"Revisa el campo {campo}.")
 
 
+def perfil(datos: dict) -> tuple:
+    cargo = texto(datos, "cargo", 0, 80)
+    rol = datos.get("rol")
+    foto = datos.get("foto")
+    if rol is not None and (not isinstance(rol, str) or rol not in ROLES):
+        raise ErrorEquipo(HTTPStatus.BAD_REQUEST, "Rol de equipo desconocido.")
+    if foto is not None:
+        try:
+            if not isinstance(foto, str) or not 0 < len(foto) <= 16_384:
+                raise ValueError()
+            if not b64decode(foto, validate=True).startswith(b"\xff\xd8\xff"):
+                raise ValueError()
+        except (ValueError, ErrorBase64):
+            raise ErrorEquipo(HTTPStatus.BAD_REQUEST, "Foto de perfil inválida.") from None
+    return cargo, rol, foto
+
+
 class Equipo:
     def __init__(self, ruta, ahora=time.time):
         self.ruta = ruta
@@ -46,6 +66,8 @@ class Equipo:
                     token TEXT UNIQUE,
                     nombre TEXT NOT NULL,
                     cargo TEXT NOT NULL,
+                    rol TEXT,
+                    foto TEXT,
                     presente_hasta REAL NOT NULL DEFAULT 0
                 );
                 CREATE TABLE IF NOT EXISTS mensajes (
@@ -57,6 +79,12 @@ class Equipo:
                     UNIQUE (integrante, id)
                 );
             """)
+            db.execute("BEGIN IMMEDIATE")
+            columnas = {fila["name"] for fila in db.execute("PRAGMA table_info(integrantes)")}
+            if "rol" not in columnas:
+                db.execute("ALTER TABLE integrantes ADD COLUMN rol TEXT")
+            if "foto" not in columnas:
+                db.execute("ALTER TABLE integrantes ADD COLUMN foto TEXT")
 
     @contextmanager
     def conexion(self):
@@ -80,7 +108,7 @@ class Equipo:
     def unirse(self, datos: dict) -> dict:
         codigo = texto(datos, "codigo", 1, 64)
         nombre = texto(datos, "nombre", 1, 60)
-        cargo = texto(datos, "cargo", 0, 80)
+        cargo, rol, foto = perfil(datos)
         identidad = str(uuid.uuid4())
         token = secrets.token_urlsafe(32)
         with self.conexion() as db:
@@ -90,8 +118,8 @@ class Equipo:
             )
             if usada.rowcount != 1:
                 raise ErrorEquipo(HTTPStatus.FORBIDDEN, "Invitación inválida, vencida o usada.")
-            db.execute("INSERT INTO integrantes (id, token, nombre, cargo) VALUES (?, ?, ?, ?)",
-                       (identidad, huella(token), nombre, cargo))
+            db.execute("INSERT INTO integrantes (id, token, nombre, cargo, rol, foto) VALUES (?, ?, ?, ?, ?, ?)",
+                       (identidad, huella(token), nombre, cargo, rol, foto))
         return {"id": identidad, "token": token}
 
     def integrante(self, db, autorizacion: str) -> str:
@@ -118,6 +146,12 @@ class Equipo:
             identidad = self.integrante(db, autorizacion)
             vence = self.ahora() + PRESENCIA_SEGUNDOS if en_linea else 0
             db.execute("UPDATE integrantes SET presente_hasta = ? WHERE id = ?", (vence, identidad))
+            if "perfil" in datos:
+                if not isinstance(datos["perfil"], dict):
+                    raise ErrorEquipo(HTTPStatus.BAD_REQUEST, "Perfil de equipo inválido.")
+                cargo, rol, foto = perfil(datos["perfil"])
+                db.execute("UPDATE integrantes SET cargo = ?, rol = ?, foto = ? WHERE id = ?",
+                           (cargo, rol, foto, identidad))
 
     def enviar(self, autorizacion: str, datos: dict) -> dict:
         identificador = texto(datos, "id", 36, 36)
@@ -139,16 +173,16 @@ class Equipo:
         with self.conexion() as db:
             db.execute("BEGIN IMMEDIATE")
             identidad = self.integrante(db, autorizacion)
-            db.execute("UPDATE integrantes SET token = NULL, presente_hasta = 0 WHERE id = ?", (identidad,))
+            db.execute("UPDATE integrantes SET token = NULL, foto = NULL, presente_hasta = 0 WHERE id = ?", (identidad,))
 
     def grupo(self, db) -> dict:
         miembro = db.execute("""
-            SELECT id, nombre, cargo, presente_hasta > ? AS enLinea FROM integrantes
+            SELECT id, nombre, cargo, rol, foto, presente_hasta > ? AS enLinea FROM integrantes
             WHERE token IS NOT NULL ORDER BY enLinea DESC, nombre COLLATE NOCASE
         """, (self.ahora(),))
         miembros = [dict(fila, enLinea=bool(fila["enLinea"])) for fila in miembro]
         mensajes = db.execute("""
-            SELECT m.id, m.integrante AS autorId, i.nombre AS autor, m.texto, m.fecha
+            SELECT m.id, m.integrante AS autorId, i.nombre AS autor, i.rol AS rolAutor, m.texto, m.fecha
             FROM mensajes m JOIN integrantes i ON i.id = m.integrante
             ORDER BY m.orden DESC LIMIT 100
         """)

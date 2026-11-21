@@ -1,4 +1,5 @@
 from http import HTTPStatus
+from base64 import b64encode
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -16,6 +17,27 @@ class EquipoTest(unittest.TestCase):
 
     def integrar(self, codigo, alias):
         return self.equipo.unirse({"codigo": codigo, "nombre": alias, "cargo": "Ficticio"})
+
+    def test_perfil_actualizado_aparece_en_directorio_y_mensajes(self):
+        primera, segunda = self.equipo.invitar(2)
+        autor = self.integrar(primera, "Demo Uno")
+        lector = self.integrar(segunda, "Demo Dos")
+        auth_autor = "Bearer " + autor["token"]
+        auth_lector = "Bearer " + lector["token"]
+        foto = b64encode(bytes([255, 216, 255, 217])).decode()
+        self.equipo.presencia(auth_autor, {"enLinea": True, "perfil": {
+            "cargo": "Archivo de prueba", "rol": "ADMINISTRATIVO", "foto": foto,
+        }})
+        self.equipo.enviar(auth_autor, {"id": str(uuid4()), "texto": "Evidencia recibida"})
+        grupo = self.equipo.consultar(auth_lector)
+        miembro = next(i for i in grupo["miembros"] if i["id"] == autor["id"])
+        self.assertEqual(foto, miembro["foto"])
+        self.assertEqual("ADMINISTRATIVO", grupo["mensajes"][0]["rolAutor"])
+        self.equipo.presencia(auth_autor, {"enLinea": True, "perfil": {
+            "cargo": "Archivo de prueba", "rol": "ADMINISTRATIVO",
+        }})
+        actualizado = self.equipo.consultar(auth_lector)
+        self.assertIsNone(next(i for i in actualizado["miembros"] if i["id"] == autor["id"])["foto"])
 
     def test_invitacion_es_de_un_uso_y_vence(self):
         primera, segunda = self.equipo.invitar(2)

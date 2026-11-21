@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import cl.duoc.cmqsalud.data.DocumentoRepository
 import cl.duoc.cmqsalud.model.Documento
+import cl.duoc.cmqsalud.model.AdjuntoDocumento
 import cl.duoc.cmqsalud.model.CambioDocumento
 import cl.duoc.cmqsalud.model.DocumentoFormErrors
 import cl.duoc.cmqsalud.model.DocumentoFormUiState
@@ -44,8 +45,16 @@ class DocumentoViewModel(private val repository: DocumentoRepository) : ViewMode
         it.copy(tipo = valor, errores = it.errores.copy(tipo = null), guardadoExitoso = false)
     }
 
-    fun onAdjuntoSeleccionado(uri: String?, nombre: String?) = _formState.update {
-        it.copy(adjuntoUri = uri, adjuntoNombre = nombre, guardadoExitoso = false)
+    fun agregarAdjuntos(adjuntos: List<AdjuntoDocumento>) = _formState.update {
+        if (it.guardando) it
+        else it.copy(adjuntos = (it.adjuntos + adjuntos).distinctBy(AdjuntoDocumento::uri),
+            guardadoExitoso = false, errorGuardado = null)
+    }
+
+    fun quitarAdjunto(uri: String) = _formState.update {
+        if (it.guardando) it
+        else it.copy(adjuntos = it.adjuntos.filterNot { archivo -> archivo.uri == uri },
+            guardadoExitoso = false, errorGuardado = null)
     }
 
     fun prepararNuevoRegistro() {
@@ -67,8 +76,7 @@ class DocumentoViewModel(private val repository: DocumentoRepository) : ViewMode
             funcionario = documento.funcionario,
             tipo = documento.tipo,
             estado = documento.estado,
-            adjuntoUri = if (propuesta != null) propuesta.adjuntoUri else documento.adjuntoUri,
-            adjuntoNombre = if (propuesta != null) propuesta.adjuntoNombre else documento.adjuntoNombre
+            adjuntos = propuesta?.archivos() ?: documento.archivos()
         )
     }
 
@@ -89,8 +97,7 @@ class DocumentoViewModel(private val repository: DocumentoRepository) : ViewMode
                     tipo = actual.tipo,
                     funcionario = actual.funcionario.trim(),
                     estado = actual.estado,
-                    adjuntoUri = actual.adjuntoUri,
-                    adjuntoNombre = actual.adjuntoNombre,
+                    adjuntos = actual.adjuntos,
                     fechaCarga = actual.fechaOriginal ?: System.currentTimeMillis(),
                     fechaModificacion = actual.fechaVersion ?: 0,
                     titularId = actual.titularId

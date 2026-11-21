@@ -5,11 +5,13 @@ import androidx.room.withTransaction
 import cl.duoc.cmqsalud.data.AlcanceDocumental.Acceso
 import cl.duoc.cmqsalud.model.CambioDocumento
 import cl.duoc.cmqsalud.model.Documento
+import cl.duoc.cmqsalud.model.AdjuntoDocumento
 import cl.duoc.cmqsalud.model.EventoAuditoriaDocumento
 import cl.duoc.cmqsalud.model.ReglasRevision
 import cl.duoc.cmqsalud.model.SeguimientoDocumento
 import cl.duoc.cmqsalud.model.contenido
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
 
@@ -106,6 +108,7 @@ class DocumentoRepository(
         Acceso.COMPLETO -> documento.copy(funcionario = titular(documento)?.nombre ?: documento.funcionario)
         Acceso.ESTADO -> documento.copy(
             nombre = "Licencia médica", descripcion = "", adjuntoUri = null, adjuntoNombre = null,
+            adjuntos = emptyList(),
             observacionRevision = "", revisadoPor = null, fechaRevision = null
         ).also { it.soloEstado = true }
     }
@@ -120,20 +123,52 @@ class DocumentoRepository(
         }
     }
 
-    private suspend fun adjuntoPrivado(uri: String?, nombre: String?): String? = uri?.let {
-        withContext(Dispatchers.IO) { AdjuntoUtils.conservar(context, it, nombre) }
+    private suspend fun conservarAdjuntos(
+        adjuntos: List<AdjuntoDocumento>, copias: MutableMap<String, String>, previos: Set<String> = emptySet()
+    ) = withContext(Dispatchers.IO) {
+        adjuntos.distinctBy(AdjuntoDocumento::uri).map { archivo ->
+            val uri = try {
+                copias.getOrPut(archivo.uri) { AdjuntoUtils.conservar(context, archivo.uri, archivo.nombre) }
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException || archivo.uri !in previos) throw error
+                // Un adjunto previamente guardado conserva su referencia si el proveedor ya no responde.
+                archivo.uri
+            }
+            archivo.copy(uri = uri)
+        }
     }
 
-    suspend fun guardar(documento: Documento): Long = database.withTransaction {
+    private suspend fun <T> guardarConArchivos(operacion: suspend (MutableMap<String, String>) -> T): T {
+        val copias = mutableMapOf<String, String>()
+        return try {
+            database.withTransaction { operacion(copias) }
+        } catch (error: Exception) {
+            val creados = copias.filter { (origen, destino) -> origen != destino }.values
+            if (creados.isNotEmpty()) withContext(NonCancellable) {
+                runCatching {
+                    database.withTransaction {
+                        val referencias = dao.urisAdjuntasReferenciadas()
+                        withContext(Dispatchers.IO) {
+                            creados.filterNot { it in referencias }.forEach { AdjuntoUtils.borrarFotoInterna(context, it) }
+                        }
+                    }
+                }
+            }
+            throw error
+        }
+    }
+
+    suspend fun guardar(documento: Documento): Long = guardarConArchivos { copias ->
         val responsable = actor()
         validarContenido(documento)
         require(documento.tipo in AlcanceDocumental.tiposDeCarga(responsable)) { "Tu perfil no puede cargar ese tipo documental." }
         val titular = titularAutorizado(responsable, documento.titularId)
-        val uri = adjuntoPrivado(documento.adjuntoUri, documento.adjuntoNombre)
+        val adjuntos = conservarAdjuntos(documento.archivos(), copias)
         check(actor() == responsable) { "La sesión cambió." }
         val nuevo = documento.copy(
             id = 0, funcionario = titular.nombre, titularId = titular.id, creadoPorId = responsable.id,
-            adjuntoUri = uri, estado = ReglasRevision.PENDIENTE, fechaModificacion = documento.fechaCarga,
+            adjuntoUri = null, adjuntoNombre = null, adjuntos = adjuntos,
+            estado = ReglasRevision.PENDIENTE, fechaModificacion = documento.fechaCarga,
             deletedAt = null, observacionRevision = "", revisadoPor = null, fechaRevision = null
         )
         val id = dao.insertar(nuevo).toInt()
@@ -141,11 +176,11 @@ class DocumentoRepository(
         id.toLong()
     }
 
-    suspend fun actualizar(documento: Documento, reenvioDe: Long? = null): Boolean = database.withTransaction {
+    suspend fun actualizar(documento: Documento, reenvioDe: Long? = null): Boolean = guardarConArchivos { copias ->
         val responsable = actor()
         validarContenido(documento)
-        val anterior = dao.buscarPorId(documento.id) ?: return@withTransaction false
-        if (anterior.deletedAt != null) return@withTransaction false
+        val anterior = dao.buscarPorId(documento.id) ?: return@guardarConArchivos false
+        if (anterior.deletedAt != null) return@guardarConArchivos false
         check(AlcanceDocumental.puedeSolicitar(responsable, anterior, titular(anterior))) { "Tu perfil no puede solicitar esta corrección." }
         check(anterior.fechaModificacion == documento.fechaModificacion) { "El documento cambió. Abre la versión vigente." }
         check(dao.cambioPendiente(anterior.id) == null) { "Ya existe una corrección en revisión." }
@@ -162,20 +197,17 @@ class DocumentoRepository(
         val campos = buildList {
             if (anterior.nombre != documento.nombre) add("nombre")
             if (anterior.descripcion != documento.descripcion) add("descripción")
-            if (anterior.adjuntoUri != documento.adjuntoUri || anterior.adjuntoNombre != documento.adjuntoNombre) add("adjunto")
+            if (anterior.archivos() != documento.archivos()) add("adjuntos")
             if (anterior.titularId != titularPropuesto.id) add("titular")
         }
         check(campos.isNotEmpty()) { "Ingresa un cambio para enviar a revisión." }
-        val propuesta = documento.contenido().let {
-            if (it.adjuntoUri == anterior.adjuntoUri) it
-            else it.copy(adjuntoUri = adjuntoPrivado(it.adjuntoUri, it.adjuntoNombre))
-        }
-        val anteriorContenido = anterior.contenido().let {
-            if (it.adjuntoUri?.startsWith("content:") == true) {
-                val copia = runCatching { adjuntoPrivado(it.adjuntoUri, it.adjuntoNombre) }.getOrNull()
-                it.copy(adjuntoUri = copia ?: it.adjuntoUri)
-            } else it
-        }
+        val previos = anterior.archivos().mapTo(mutableSetOf(), AdjuntoDocumento::uri)
+        val anteriorContenido = anterior.contenido().copy(
+            adjuntos = conservarAdjuntos(anterior.archivos(), copias, previos)
+        )
+        val propuesta = documento.contenido().copy(
+            adjuntos = conservarAdjuntos(documento.archivos(), copias, previos)
+        )
         check(actor() == responsable) { "La sesión cambió." }
         val solicitud = dao.insertarCambio(CambioDocumento(
             documentoId = anterior.id, titularPropuestoId = titularPropuesto.id,
@@ -211,8 +243,8 @@ class DocumentoRepository(
             if (aplicar) {
                 val contenido = cambio?.propuesta ?: anterior.contenido()
                 check(dao.actualizar(anterior.copy(
-                    nombre = contenido.nombre, descripcion = contenido.descripcion, adjuntoUri = contenido.adjuntoUri,
-                    adjuntoNombre = contenido.adjuntoNombre, estado = nuevoEstado,
+                    nombre = contenido.nombre, descripcion = contenido.descripcion, adjuntoUri = null,
+                    adjuntoNombre = null, adjuntos = contenido.archivos(), estado = nuevoEstado,
                     titularId = cambio?.titularPropuestoId ?: anterior.titularId,
                     funcionario = cambio?.titularPropuestoNombre ?: anterior.funcionario,
                     observacionRevision = motivo, revisadoPor = responsable.nombre,
@@ -256,9 +288,12 @@ class DocumentoRepository(
             evento(documento, responsable, "PURGA MANUAL", "Eliminación definitiva desde papelera")
             documento
         } ?: return false
-        anterior.adjuntoUri?.let { uri ->
-            if (dao.contarReferenciasAdjunto(uri) == 0) withContext(Dispatchers.IO) {
-                AdjuntoUtils.borrarFotoInterna(context, uri)
+        if (anterior.archivos().isNotEmpty()) database.withTransaction {
+            val referenciados = dao.urisAdjuntasReferenciadas()
+            withContext(Dispatchers.IO) {
+                anterior.archivos().filterNot { it.uri in referenciados }.forEach {
+                    AdjuntoUtils.borrarFotoInterna(context, it.uri)
+                }
             }
         }
         return true

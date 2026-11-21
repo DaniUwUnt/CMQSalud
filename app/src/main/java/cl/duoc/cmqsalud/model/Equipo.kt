@@ -7,7 +7,9 @@ data class MiembroEquipo(
     val id: String,
     val nombre: String,
     val cargo: String,
-    val enLinea: Boolean
+    val enLinea: Boolean,
+    val rol: String? = null,
+    val foto: String? = null
 )
 
 @Entity(tableName = "mensajes_equipo")
@@ -16,7 +18,8 @@ data class MensajeEquipo(
     val autorId: String,
     val autor: String,
     val texto: String,
-    val fecha: Long
+    val fecha: Long,
+    val rolAutor: String? = null
 ) {
     companion object {
         const val MAX_TEXTO = 500

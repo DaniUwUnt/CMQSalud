@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import cl.duoc.cmqsalud.data.EquipoRepository
 import cl.duoc.cmqsalud.data.remote.EnvioEquipo
 import cl.duoc.cmqsalud.data.remote.GrupoEquipo
+import cl.duoc.cmqsalud.data.remote.PerfilEquipoRemoto
 import cl.duoc.cmqsalud.data.remote.VinculoEquipo
 import cl.duoc.cmqsalud.model.MensajeEquipo
 import kotlinx.coroutines.CancellationException
@@ -49,16 +50,18 @@ class EquipoViewModel(
     suspend fun mantenerPresencia() {
         vinculo.collectLatest { registro ->
             if (registro == null) return@collectLatest
+            var perfilEnviado: PerfilEquipoRemoto? = null
             try {
                 while (true) {
                     sincronizacion.withLock {
                         try {
-                            repositorio.presencia(usuarioId, registro)
+                            perfilEnviado = repositorio.presencia(usuarioId, registro, perfilEnviado)
                             val grupo = repositorio.consultar(usuarioId, registro)
                             _compartido.value = EstadoGrupoCompartido(registro.id, grupo)
                         } catch (error: CancellationException) {
                             throw error
                         } catch (error: Exception) {
+                            perfilEnviado = null
                             if (error is HttpException && error.code() == 401) {
                                 abandonarVinculo()
                                 _accion.update { it.copy(error = "La invitación ya no está vigente. Puedes ingresar otra.") }

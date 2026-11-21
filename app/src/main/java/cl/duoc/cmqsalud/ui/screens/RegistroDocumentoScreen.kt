@@ -8,7 +8,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.heightIn
@@ -38,14 +37,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -53,16 +50,16 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cl.duoc.cmqsalud.data.AdjuntoUtils
 import cl.duoc.cmqsalud.model.DocumentoFormUiState
+import cl.duoc.cmqsalud.model.AdjuntoDocumento
 import cl.duoc.cmqsalud.ui.components.AppHeader
 import cl.duoc.cmqsalud.ui.components.BotonPrincipal
 import cl.duoc.cmqsalud.ui.components.CampoFormulario
 import cl.duoc.cmqsalud.ui.components.TipoDocumentoSelector
+import cl.duoc.cmqsalud.ui.components.MiniaturaAdjunto
 import cl.duoc.cmqsalud.viewmodel.CatalogoUiState
 import cl.duoc.cmqsalud.viewmodel.CatalogoViewModel
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import java.io.File
 
 /** La misma pantalla sirve para RF03 registrar y para editar un documento existente. */
@@ -72,7 +69,8 @@ fun RegistroDocumentoScreen(
     onVolver: () -> Unit,
     documentoId: Int? = null,
     reenvioId: Long? = null,
-    catalogoViewModel: CatalogoViewModel? = null
+    catalogoViewModel: CatalogoViewModel? = null,
+    onConfigurarServidor: () -> Unit = {}
 ) {
     val state by viewModel.formState.collectAsStateWithLifecycle()
     if (documentoId != null) {
@@ -105,7 +103,8 @@ fun RegistroDocumentoScreen(
         LaunchedEffect(catalogo) { catalogo.cargar() }
         FormularioDocumento(
             state, viewModel, onVolver, edicion = false,
-            estadoCatalogo = estadoCatalogo, onRecargarCatalogo = catalogo::cargar, onCatalogoLocal = catalogo::usarLocal
+            estadoCatalogo = estadoCatalogo, tieneServidor = catalogo.tieneServidor,
+            onRecargarCatalogo = catalogo::cargar, onConfigurarServidor = onConfigurarServidor
         )
     }
 }
@@ -117,16 +116,20 @@ private fun FormularioDocumento(
     onVolver: () -> Unit,
     edicion: Boolean,
     estadoCatalogo: CatalogoUiState? = null,
+    tieneServidor: Boolean = false,
     onRecargarCatalogo: () -> Unit = {},
-    onCatalogoLocal: () -> Unit = {}
+    onConfigurarServidor: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val tiposPermitidos = if (edicion) emptyList() else viewModel.tiposDeCarga
-    val tiposDisponibles = (estadoCatalogo as? CatalogoUiState.Datos)?.opciones.orEmpty()
-        .filter { it.tipo.nombre in tiposPermitidos }
+    val tiposDisponibles = when (estadoCatalogo) {
+        is CatalogoUiState.Datos -> estadoCatalogo.opciones
+        is CatalogoUiState.Error -> estadoCatalogo.respaldo
+        else -> emptyList()
+    }.filter { it.tipo.nombre in tiposPermitidos }
     val tipoDisponible = tiposDisponibles.any { it.tipo.nombre == state.tipo }
     LaunchedEffect(estadoCatalogo, tiposDisponibles, state.tipo) {
-        if (!edicion && estadoCatalogo is CatalogoUiState.Datos && state.tipo.isNotBlank() && !tipoDisponible) {
+        if (!edicion && estadoCatalogo != CatalogoUiState.Cargando && state.tipo.isNotBlank() && !tipoDisponible) {
             viewModel.onTipoChange("")
         }
     }
@@ -142,9 +145,8 @@ private fun FormularioDocumento(
     var errorAdjunto by remember { mutableStateOf<String?>(null) }
     var elegirTitular by remember { mutableStateOf(false) }
 
-    // OpenDocument permite conservar permisos de lectura del PDF/imagen después de reiniciar.
-    val selectorArchivo = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri != null) {
+    val selectorArchivo = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val seleccionados = uris.map { uri ->
             try {
                 context.contentResolver.takePersistableUriPermission(
                     uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -152,7 +154,10 @@ private fun FormularioDocumento(
             } catch (_: SecurityException) {
                 // El proveedor no siempre permite persistir el permiso; se intenta usar la URI.
             }
-            viewModel.onAdjuntoSeleccionado(uri.toString(), AdjuntoUtils.nombre(context, uri))
+            AdjuntoDocumento(uri.toString(), AdjuntoUtils.nombre(context, uri))
+        }
+        if (seleccionados.isNotEmpty()) {
+            viewModel.agregarAdjuntos(seleccionados)
             errorAdjunto = null
         }
     }
@@ -164,19 +169,12 @@ private fun FormularioDocumento(
         if (ruta != null) {
             val archivo = File(ruta)
             if (exito && archivo.exists() && archivo.length() > 0L) {
-                viewModel.onAdjuntoSeleccionado(Uri.fromFile(archivo).toString(), archivo.name)
+                viewModel.agregarAdjuntos(listOf(AdjuntoDocumento(Uri.fromFile(archivo).toString(), archivo.name)))
                 errorAdjunto = null
             } else {
                 archivo.delete()
                 if (exito) errorAdjunto = "La cámara no devolvió una fotografía válida."
             }
-        }
-    }
-
-    val miniatura by produceState<android.graphics.Bitmap?>(null, state.adjuntoUri) {
-        val uri = state.adjuntoUri
-        value = if (uri == null) null else withContext(Dispatchers.IO) {
-            AdjuntoUtils.miniatura(context, uri)
         }
     }
 
@@ -231,9 +229,10 @@ private fun FormularioDocumento(
                     seleccionado = state.tipo,
                     error = state.errores.tipo,
                     opciones = tiposDisponibles,
+                    tieneServidor = tieneServidor,
                     onSeleccionar = viewModel::onTipoChange,
                     onRecargar = onRecargarCatalogo,
-                    onUsarLocal = onCatalogoLocal
+                    onConfigurarServidor = onConfigurarServidor
                 )
             }
 
@@ -263,9 +262,9 @@ private fun FormularioDocumento(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Adjunto", style = MaterialTheme.typography.titleMedium)
+                    Text("Adjuntos (${state.adjuntos.size})", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "Fotografía a resolución completa o PDF/imagen del dispositivo.",
+                        "Añade fotos de cámara, imágenes y archivos PDF como evidencia.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     Row(
@@ -273,6 +272,7 @@ private fun FormularioDocumento(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
+                            enabled = !state.guardando,
                             onClick = {
                                 try {
                                     val archivo = AdjuntoUtils.crearArchivoFoto(context)
@@ -289,26 +289,25 @@ private fun FormularioDocumento(
                             Text(" Cámara")
                         }
                         OutlinedButton(
+                            enabled = !state.guardando,
                             onClick = { selectorArchivo.launch(arrayOf("application/pdf", "image/*")) },
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Default.FolderOpen, contentDescription = null)
-                            Text(" Archivo")
+                            Text(" Archivos")
                         }
                     }
-                    state.adjuntoNombre?.let { archivo ->
-                        Text("Seleccionado: $archivo", style = MaterialTheme.typography.bodyMedium)
-                        TextButton(onClick = { viewModel.onAdjuntoSeleccionado(null, null) }) {
-                            Text("Quitar adjunto")
+                    state.adjuntos.forEach { archivo ->
+                        key(archivo.uri) {
+                            Row(verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                MiniaturaAdjunto(archivo)
+                                Text(archivo.nombre, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                                TextButton(enabled = !state.guardando, onClick = { viewModel.quitarAdjunto(archivo.uri) }) {
+                                    Text("Quitar")
+                                }
+                            }
                         }
-                    }
-                    miniatura?.let { bitmap ->
-                        Image(
-                            bitmap = bitmap.asImageBitmap(),
-                            contentDescription = "Vista previa del adjunto",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxWidth().height(190.dp)
-                        )
                     }
                     errorAdjunto?.let {
                         Text(it, color = MaterialTheme.colorScheme.error)

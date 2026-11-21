@@ -22,8 +22,8 @@ android {
         applicationId = "cl.duoc.cmqsalud"
         minSdk = 26
         targetSdk = 35
-        versionCode = 22
-        versionName = "1.9.2-ev3"
+        versionCode = 23
+        versionName = "1.9.3-ev3"
         buildConfigField("String", "CATALOGO_BASE_URL", "\"${catalogoHttps.orEmpty()}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -41,7 +41,6 @@ android {
     buildTypes {
         getByName("debug") {
             applicationIdSuffix = ".ea3"
-            buildConfigField("String", "CATALOGO_BASE_URL", "\"${catalogoHttps ?: "http://10.0.2.2:8765/"}\"")
         }
     }
 

@@ -10,18 +10,15 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
 import cl.duoc.cmqsalud.data.AuthRepository
 import cl.duoc.cmqsalud.data.CMQDatabase
-import cl.duoc.cmqsalud.data.CatalogoRepository
+import cl.duoc.cmqsalud.data.ConfiguracionServidor
 import cl.duoc.cmqsalud.data.DocumentoRepository
-import cl.duoc.cmqsalud.data.EquipoRepository
 import cl.duoc.cmqsalud.data.LimpiezaPapelera
-import cl.duoc.cmqsalud.data.remote.RetrofitCatalogo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import cl.duoc.cmqsalud.ui.theme.CMQSaludTheme
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
 import cl.duoc.cmqsalud.viewmodel.AuthViewModelFactory
-import cl.duoc.cmqsalud.viewmodel.CatalogoViewModelFactory
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModelFactory
 
@@ -34,17 +31,11 @@ class MainActivity : FragmentActivity() {
         CoroutineScope(Dispatchers.IO).launch {
             runCatching { LimpiezaPapelera.ejecutar(applicationContext) }
         }
-        val authRepository = AuthRepository(applicationContext)
-        val docRepository = DocumentoRepository(database, authRepository, applicationContext)
-        val docFactory = DocumentoViewModelFactory(docRepository)
-        val authFactory = AuthViewModelFactory(authRepository)
-        val servidor = BuildConfig.CATALOGO_BASE_URL.takeIf(String::isNotBlank)
-        val apiCatalogo = servidor?.let(RetrofitCatalogo::crearServicio)
-        val catalogoFactory = CatalogoViewModelFactory(CatalogoRepository(apiCatalogo))
-        val equipo = EquipoRepository(applicationContext, authRepository, database.equipoDao(),
-            servidor?.let(RetrofitCatalogo::crearEquipo), servidor.orEmpty())
-
+        val authFactory = AuthViewModelFactory(AuthRepository(applicationContext))
         val authViewModel = ViewModelProvider(this, authFactory)[AuthViewModel::class.java]
+        val docRepository = DocumentoRepository(database, authViewModel.repository, applicationContext)
+        val docFactory = DocumentoViewModelFactory(docRepository)
+        val servidor = ConfiguracionServidor(applicationContext)
         val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(resultado: BiometricPrompt.AuthenticationResult) {
@@ -67,7 +58,7 @@ class MainActivity : FragmentActivity() {
         setContent {
             CMQSaludTheme {
                 val documentoViewModel: DocumentoViewModel = viewModel(factory = docFactory)
-                CMQSaludApp(documentoViewModel, authViewModel, catalogoFactory, equipo) { clave ->
+                CMQSaludApp(documentoViewModel, authViewModel, servidor, database.equipoDao()) { clave ->
                     authViewModel.prepararBiometria(clave) { cipher, alta ->
                         val info = BiometricPrompt.PromptInfo.Builder()
                             .setTitle(if (alta) "Activar acceso biométrico" else "Ingresar a CMQ Salud")

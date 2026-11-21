@@ -9,6 +9,9 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import cl.duoc.cmqsalud.model.EventoAuditoriaDocumento
+import cl.duoc.cmqsalud.model.AdjuntoDocumento
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 /** Elimina físicamente documentos tras 20 días. La auditoría de purga se conserva. */
@@ -22,7 +25,7 @@ object LimpiezaPapelera {
             val adjuntos = mutableListOf<String>()
             vencidos.forEach { doc ->
                 if (dao.purgarPorId(doc.id, limite) > 0) {
-                    doc.adjuntoUri?.let(adjuntos::add)
+                    doc.archivos().mapTo(adjuntos, AdjuntoDocumento::uri)
                     dao.registrarEvento(
                         EventoAuditoriaDocumento(
                             documentoId = doc.id,
@@ -37,20 +40,21 @@ object LimpiezaPapelera {
             }
             Pair(vencidos.size, adjuntos.distinct())
         }
-        // Verificación posterior: no borrar una fotografía compartida con otro registro.
-        archivosCandidatos.second.forEach { uri ->
-            if (dao.contarReferenciasAdjunto(uri) == 0) {
-                AdjuntoUtils.borrarFotoInterna(context, uri)
-            }
-        }
-        // Recupera fotos huérfanas muy antiguas, por ejemplo si la app se cerró
-        // entre borrar el registro de Room y eliminar físicamente su fotografía.
-        val referenciados = dao.todasUrisAdjuntas().toSet()
-        val limiteHuerfanos = System.currentTimeMillis() - (PapeleraRetencion.MILISEGUNDOS + 24L * 60L * 60L * 1000L)
-        context.filesDir.listFiles()?.forEach { foto ->
-            if (AdjuntoUtils.esAdjuntoInterno(foto) &&
-                foto.lastModified() < limiteHuerfanos && Uri.fromFile(foto).toString() !in referenciados) {
-                AdjuntoUtils.borrarFotoInterna(context, Uri.fromFile(foto).toString())
+        // La purga conserva los archivos referenciados por documentos y versiones.
+        db.withTransaction {
+            val referenciados = dao.urisAdjuntasReferenciadas()
+            withContext(Dispatchers.IO) {
+                archivosCandidatos.second.filterNot { it in referenciados }.forEach {
+                    AdjuntoUtils.borrarFotoInterna(context, it)
+                }
+                val limiteHuerfanos = System.currentTimeMillis() -
+                    (PapeleraRetencion.MILISEGUNDOS + TimeUnit.DAYS.toMillis(1))
+                context.filesDir.listFiles()?.forEach { archivo ->
+                    val uri = Uri.fromFile(archivo).toString()
+                    if (AdjuntoUtils.esAdjuntoInterno(archivo) &&
+                        archivo.lastModified() < limiteHuerfanos && uri !in referenciados
+                    ) AdjuntoUtils.borrarFotoInterna(context, uri)
+                }
             }
         }
         return archivosCandidatos.first

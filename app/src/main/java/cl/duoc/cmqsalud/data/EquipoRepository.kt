@@ -6,15 +6,19 @@ import cl.duoc.cmqsalud.data.remote.EnvioEquipo
 import cl.duoc.cmqsalud.data.remote.EquipoApiService
 import cl.duoc.cmqsalud.data.remote.GrupoEquipo
 import cl.duoc.cmqsalud.data.remote.InvitacionEquipo
+import cl.duoc.cmqsalud.data.remote.PerfilEquipoRemoto
 import cl.duoc.cmqsalud.data.remote.PresenciaEquipo
 import cl.duoc.cmqsalud.data.remote.VinculoEquipo
 import cl.duoc.cmqsalud.model.MensajeEquipo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
+import java.util.Base64
 import java.util.UUID
 
 class EquipoRepository(
@@ -27,22 +31,29 @@ class EquipoRepository(
     private val carpeta = File(context.noBackupFilesDir, "grupo_compartido")
     val servicioConfigurado = api != null
 
-    fun grupoLocal(id: String) = auth.cambios.combine(dao.observar()) { _, mensajes ->
-        val miembros = auth.directorioLocal(id)
-        GrupoEquipo(miembros, if (miembros.isEmpty()) emptyList() else mensajes)
+    private var perfilEnCache: Triple<String, Long, PerfilEquipoRemoto>? = null
+
+    fun grupoLocal(id: String) = auth.cambios.map {
+        auth.directorioLocal(id).map { it.copy(foto = auth.avatarEquipo(id, it.id)) } to auth.rolesEquipo(id)
+    }.combine(dao.observar()) { (miembros, roles), mensajes ->
+        val historial = if (miembros.isEmpty()) emptyList() else mensajes.map { mensaje ->
+            if (mensaje.rolAutor != null) mensaje else mensaje.copy(rolAutor = roles[mensaje.autorId])
+        }
+        GrupoEquipo(miembros, historial)
     }.flowOn(Dispatchers.IO)
 
     fun leerVinculo(id: String): VinculoEquipo? = runCatching {
         if (api == null || auth.sesionActual()?.id != id) return null
-        val datos = JSONObject(archivo(id).readFully().decodeToString())
-        if (datos.getString("origen") != baseUrl) return null
+        val datos = leerArchivo(archivo(id)) ?: leerArchivo(archivoAnterior(id)) ?: return null
         VinculoEquipo(datos.getString("id"), datos.getString("token"))
     }.getOrNull()
 
     suspend fun unirse(id: String, codigo: String, alias: String): VinculoEquipo {
-        val usuario = usuarioActivo(id)
+        val perfil = perfilCompartido(id)
         require(codigo.isNotBlank() && alias.isNotBlank()) { "Escribe la invitación y tu alias de prueba." }
-        val vinculo = requireNotNull(api).unirse(InvitacionEquipo(codigo.trim(), alias.trim(), usuario.cargo))
+        val vinculo = requireNotNull(api).unirse(
+            InvitacionEquipo(codigo.trim(), alias.trim(), perfil.cargo, perfil.rol, perfil.foto)
+        )
         withContext(Dispatchers.IO) {
             usuarioActivo(id)
             val datos = JSONObject().put("origen", baseUrl).put("id", vinculo.id).put("token", vinculo.token)
@@ -54,8 +65,21 @@ class EquipoRepository(
     suspend fun consultar(id: String, vinculo: VinculoEquipo) =
         requireNotNull(api).consultar(autorizar(id, vinculo))
 
-    suspend fun presencia(id: String, vinculo: VinculoEquipo) =
-        requireNotNull(api).presencia(autorizar(id, vinculo), PresenciaEquipo(true))
+    suspend fun presencia(id: String, vinculo: VinculoEquipo, previo: PerfilEquipoRemoto?): PerfilEquipoRemoto {
+        val perfil = perfilCompartido(id)
+        requireNotNull(api).presencia(autorizar(id, vinculo), PresenciaEquipo(true, perfil.takeIf { it != previo }))
+        return perfil
+    }
+
+    private suspend fun perfilCompartido(id: String): PerfilEquipoRemoto {
+        val usuario = usuarioActivo(id)
+        val version = auth.cambios.value
+        perfilEnCache?.let { (cuenta, cambio, perfil) -> if (cuenta == id && cambio == version) return perfil }
+        val avatar = withContext(Dispatchers.IO) { auth.avatarEquipo(id, id) }
+        return PerfilEquipoRemoto(usuario.cargo, usuario.rol.name, avatar).also {
+            perfilEnCache = Triple(id, version, it)
+        }
+    }
 
     // La señal de salida también se intenta cuando la app recién cerró la sesión local.
     suspend fun desconectar(vinculo: VinculoEquipo) =
@@ -67,7 +91,7 @@ class EquipoRepository(
     suspend fun enviarLocal(id: String, envio: EnvioEquipo) {
         val usuario = usuarioActivo(id)
         val texto = requireNotNull(MensajeEquipo.normalizar(envio.texto))
-        dao.guardar(MensajeEquipo(envio.id, usuario.id, usuario.nombre, texto, System.currentTimeMillis()))
+        dao.guardar(MensajeEquipo(envio.id, usuario.id, usuario.nombre, texto, System.currentTimeMillis(), usuario.rol.name))
     }
 
     suspend fun salir(id: String, vinculo: VinculoEquipo) {
@@ -75,7 +99,11 @@ class EquipoRepository(
         borrarVinculo(id)
     }
 
-    suspend fun borrarVinculo(id: String) = withContext(Dispatchers.IO) { archivo(id).delete() }
+    suspend fun borrarVinculo(id: String) = withContext(Dispatchers.IO) {
+        archivo(id).delete()
+        val anterior = archivoAnterior(id)
+        if (leerArchivo(anterior) != null) anterior.delete()
+    }
 
     private fun autorizar(id: String, vinculo: VinculoEquipo): String {
         usuarioActivo(id)
@@ -86,5 +114,13 @@ class EquipoRepository(
         "Tu sesión ya no está activa."
     }
 
-    private fun archivo(id: String) = AtomicFile(File(carpeta, "${UUID.fromString(id)}.json"))
+    private val huellaServidor = Base64.getUrlEncoder().withoutPadding()
+        .encodeToString(MessageDigest.getInstance("SHA-256").digest(baseUrl.encodeToByteArray()))
+
+    private fun leerArchivo(archivo: AtomicFile) = runCatching {
+        JSONObject(archivo.readFully().decodeToString()).takeIf { it.getString("origen") == baseUrl }
+    }.getOrNull()
+
+    private fun archivo(id: String) = AtomicFile(File(carpeta, "${UUID.fromString(id)}-$huellaServidor.json"))
+    private fun archivoAnterior(id: String) = AtomicFile(File(carpeta, "${UUID.fromString(id)}.json"))
 }

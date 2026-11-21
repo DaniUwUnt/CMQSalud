@@ -61,9 +61,11 @@ import cl.duoc.cmqsalud.data.admiteDatosSensibles
 import cl.duoc.cmqsalud.data.necesitaUnidad
 import androidx.compose.material3.Checkbox
 import cl.duoc.cmqsalud.model.ValidacionRut
+import cl.duoc.cmqsalud.model.ContrasenaRegistro
 import cl.duoc.cmqsalud.ui.theme.CMQAzulProfundo
 import cl.duoc.cmqsalud.ui.theme.CMQTurquesa
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
+import cl.duoc.cmqsalud.viewmodel.ModoIngreso
 
 @Composable
 fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapido: () -> Unit) {
@@ -73,8 +75,13 @@ fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapi
     var mostrarDialogoRecuperacion by rememberSaveable { mutableStateOf(false) }
 
     val cuenta = estado.cuentaRapida
+    val cuentaRecordada = cuenta?.takeIf { estado.modoIngreso == ModoIngreso.CONTRASENA_RECORDADA }
+    val cambiarModo: (ModoIngreso) -> Unit = {
+        clave = ""
+        viewModel.cambiarModoIngreso(it)
+    }
     AuthScaffold(titulo = "Bienvenido/a", subtitulo = "Ingresa a tu espacio documental de prueba") {
-        if (cuenta != null && !estado.mostrarContrasena) {
+        if (cuenta != null && estado.modoIngreso == ModoIngreso.RAPIDO) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Hola, ${cuenta.nombre}", style = MaterialTheme.typography.titleLarge)
@@ -83,9 +90,12 @@ fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapi
                         Icon(Icons.Outlined.Fingerprint, contentDescription = null)
                         Text("Ingresar con biometría", Modifier.padding(start = 8.dp))
                     }
-                    OutlinedButton(onClick = { viewModel.mostrarContrasena(true) },
+                    OutlinedButton(onClick = { cambiarModo(ModoIngreso.CONTRASENA_RECORDADA) },
                         enabled = !estado.procesando, modifier = Modifier.fillMaxWidth()) {
                         Text("Usar contraseña")
+                    }
+                    TextButton(onClick = { cambiarModo(ModoIngreso.OTRA_CUENTA) }, enabled = !estado.procesando) {
+                        Text("Usar otra cuenta")
                     }
                     TextButton(onClick = viewModel::quitarBiometria, enabled = !estado.procesando) {
                         Text("Olvidar acceso rápido")
@@ -94,13 +104,17 @@ fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapi
             }
             estado.mensaje?.let { TextoError(it) }
         } else {
-            CampoAcceso(
-                valor = correo,
-                onCambio = { correo = it; viewModel.limpiarErrores() },
-                titulo = "Correo electrónico",
-                error = estado.correoError,
-                tipo = KeyboardType.Email
-            )
+            if (cuentaRecordada == null) {
+                CampoAcceso(
+                    valor = correo,
+                    onCambio = { correo = it; viewModel.limpiarErrores() },
+                    titulo = "Correo electrónico",
+                    error = estado.correoError,
+                    tipo = KeyboardType.Email
+                )
+            } else {
+                Text("Hola, ${cuentaRecordada.nombre}", style = MaterialTheme.typography.titleLarge)
+            }
             CampoAcceso(
                 valor = clave,
                 onCambio = { clave = it; viewModel.limpiarErrores() },
@@ -118,7 +132,10 @@ fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapi
             }
             estado.mensaje?.let { TextoError(it) }
             Button(
-                onClick = { viewModel.iniciarSesion(correo, clave) },
+                onClick = {
+                    if (cuentaRecordada != null) viewModel.iniciarSesionRecordada(clave)
+                    else viewModel.iniciarSesion(correo, clave)
+                },
                 enabled = !estado.procesando,
                 modifier = Modifier.fillMaxWidth().height(50.dp)
             ) {
@@ -126,10 +143,14 @@ fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapi
                 else Text("Iniciar sesión")
             }
             if (cuenta != null) {
-                TextButton(enabled = !estado.procesando, onClick = {
-                    clave = ""
-                    viewModel.mostrarContrasena(false)
-                }) { Text("Volver al acceso rápido") }
+                if (cuentaRecordada != null) {
+                    TextButton(enabled = !estado.procesando, onClick = { cambiarModo(ModoIngreso.OTRA_CUENTA) }) {
+                        Text("Usar otra cuenta")
+                    }
+                }
+                TextButton(enabled = !estado.procesando, onClick = { cambiarModo(ModoIngreso.RAPIDO) }) {
+                    Text("Volver al acceso rápido")
+                }
             }
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -145,10 +166,10 @@ fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapi
     if (mostrarDialogoRecuperacion) {
         AlertDialog(
             onDismissRequest = { mostrarDialogoRecuperacion = false },
-            title = { Text("Recuperar contraseña") },
+            title = { Text("Recuperar contraseña · Propuesta") },
             text = {
                 Text(
-                    "Esta opción es una propuesta para futuras versiones. En este piloto todavía no se envían correos ni se cambia la contraseña. Para habilitarla se necesita un servicio de recuperación y verificación de la cuenta."
+                    "El servicio enviaría un código temporal de un solo uso al correo registrado. Después de verificarlo, podrías crear una nueva contraseña. El envío y el restablecimiento quedan pendientes de integración."
                 )
             },
             confirmButton = {
@@ -174,7 +195,6 @@ fun RegistroUsuarioScreen(viewModel: AuthViewModel, configurar: Boolean, onVolve
     var comuna by rememberSaveable { mutableStateOf("") }
     var clave by remember { mutableStateOf("") }
     var confirmacion by remember { mutableStateOf("") }
-    var propuestaVerificacion by remember { mutableStateOf(false) }
     var permisos by remember { mutableStateOf(PermisosCuenta(
         rol = if (configurar) RolDemo.ADMINISTRADOR else RolDemo.FUNCIONARIO
     )) }
@@ -231,6 +251,7 @@ fun RegistroUsuarioScreen(viewModel: AuthViewModel, configurar: Boolean, onVolve
             onSeleccion = { comuna = it; limpiar() }
         )
         Text("Acceso y rol", style = MaterialTheme.typography.titleMedium)
+        Text(ContrasenaRegistro.REQUISITOS, style = MaterialTheme.typography.bodySmall)
         CampoAcceso(clave, { clave = it; limpiar() }, "Contraseña *", errores["clave"], contrasena = true)
         CampoAcceso(confirmacion, { confirmacion = it; limpiar() }, "Confirmar contraseña *", errores["confirmacion"], contrasena = true)
         if (configurar) {
@@ -240,8 +261,6 @@ fun RegistroUsuarioScreen(viewModel: AuthViewModel, configurar: Boolean, onVolve
         }
         if (configurar) {
             CampoAcceso(permisos.cargo, { permisos = permisos.copy(cargo = it.take(80)) }, "Cargo (opcional)", null)
-        } else {
-            TextButton(onClick = { propuestaVerificacion = true }) { Text("Ver propuesta de verificación") }
         }
         Text("* Obligatorio. Solo datos de prueba: no registres RUT ni teléfonos reales.",
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -264,18 +283,6 @@ fun RegistroUsuarioScreen(viewModel: AuthViewModel, configurar: Boolean, onVolve
         TextButton(onClick = { limpiar(); onVolver() }) {
             Text("Volver")
         }
-    }
-    if (propuestaVerificacion) {
-        AlertDialog(
-            onDismissRequest = { propuestaVerificacion = false },
-            title = { Text("Propuesta de verificación de cuenta") },
-            text = {
-                Text("Después del alta por RR. HH., el servicio enviaría un código temporal de un solo uso al correo registrado. El funcionario lo confirmaría en su primer acceso. En el piloto el alta sigue siendo administrativa y el envío está pendiente de integración.")
-            },
-            confirmButton = {
-                TextButton(onClick = { propuestaVerificacion = false }) { Text("Entendido") }
-            }
-        )
     }
 }
 

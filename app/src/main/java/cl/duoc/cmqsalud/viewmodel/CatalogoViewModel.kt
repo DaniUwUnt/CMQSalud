@@ -15,12 +15,13 @@ import kotlinx.coroutines.launch
 sealed interface CatalogoUiState {
     data object Cargando : CatalogoUiState
     data class Datos(val opciones: List<OpcionTipoDocumental>, val origen: OrigenCatalogo) : CatalogoUiState
-    data class Error(val mensaje: String) : CatalogoUiState
+    data class Error(val mensaje: String, val respaldo: List<OpcionTipoDocumental>) : CatalogoUiState
 }
 
 class CatalogoViewModel(private val repository: CatalogoRepository) : ViewModel() {
     private val _uiState = MutableStateFlow<CatalogoUiState>(CatalogoUiState.Cargando)
     val uiState = _uiState.asStateFlow()
+    val tieneServidor = repository.tieneServidor
     private var carga: Job? = null
 
     fun cargar() {
@@ -29,16 +30,11 @@ class CatalogoViewModel(private val repository: CatalogoRepository) : ViewModel(
         carga = viewModelScope.launch {
             _uiState.value = when (val resultado = repository.obtener()) {
                 is ResultadoCatalogo.Disponible -> CatalogoUiState.Datos(resultado.opciones, resultado.origen)
-                is ResultadoCatalogo.Fallo -> CatalogoUiState.Error(resultado.mensaje)
+                is ResultadoCatalogo.Fallo -> CatalogoUiState.Error(resultado.mensaje, repository.catalogoLocal().opciones)
             }
         }
     }
 
-    fun usarLocal() {
-        carga?.cancel()
-        val respaldo = repository.catalogoLocal()
-        _uiState.value = CatalogoUiState.Datos(respaldo.opciones, respaldo.origen)
-    }
 }
 
 class CatalogoViewModelFactory(private val repository: CatalogoRepository) : ViewModelProvider.Factory {

@@ -26,7 +26,11 @@ data class Documento(
     val revisadoPor: String? = null,
     val fechaRevision: Long? = null,
     val titularId: String? = null,
-    val creadoPorId: String? = null
+    val creadoPorId: String? = null,
+    @ColumnInfo(defaultValue = "'[]'")
+    val adjuntos: List<AdjuntoDocumento> = emptyList()
 ) {
     @Ignore var soloEstado: Boolean = false
+
+    fun archivos() = adjuntosCompatibles(adjuntos, adjuntoUri, adjuntoNombre)
 }

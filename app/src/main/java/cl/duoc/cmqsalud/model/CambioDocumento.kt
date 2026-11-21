@@ -1,6 +1,7 @@
 package cl.duoc.cmqsalud.model
 
 import androidx.room.Embedded
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -8,11 +9,15 @@ import androidx.room.PrimaryKey
 data class ContenidoDocumento(
     val nombre: String,
     val descripcion: String,
-    val adjuntoUri: String?,
-    val adjuntoNombre: String?
-)
+    val adjuntoUri: String? = null,
+    val adjuntoNombre: String? = null,
+    @ColumnInfo(defaultValue = "'[]'")
+    val adjuntos: List<AdjuntoDocumento> = emptyList()
+) {
+    fun archivos() = adjuntosCompatibles(adjuntos, adjuntoUri, adjuntoNombre)
+}
 
-fun Documento.contenido() = ContenidoDocumento(nombre, descripcion, adjuntoUri, adjuntoNombre)
+fun Documento.contenido() = ContenidoDocumento(nombre, descripcion, adjuntos = archivos())
 
 @Entity(tableName = "cambios_documento", indices = [Index("documentoId")])
 data class CambioDocumento(

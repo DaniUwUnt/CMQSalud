@@ -34,6 +34,8 @@ internal fun opcionesDelCatalogo(respuesta: CatalogoDto): List<OpcionTipoDocumen
 }
 
 class CatalogoRepository(private val api: CatalogoApiService?) {
+    val tieneServidor = api != null
+
     fun catalogoLocal() = ResultadoCatalogo.Disponible(
         TipoDocumental.entries.map { OpcionTipoDocumental(it) },
         OrigenCatalogo.LOCAL

@@ -9,9 +9,12 @@ import retrofit2.http.Header
 import retrofit2.http.POST
 import retrofit2.http.PUT
 
-data class InvitacionEquipo(val codigo: String, val nombre: String, val cargo: String)
+data class InvitacionEquipo(
+    val codigo: String, val nombre: String, val cargo: String, val rol: String, val foto: String?
+)
 data class VinculoEquipo(val id: String, val token: String)
-data class PresenciaEquipo(val enLinea: Boolean)
+data class PerfilEquipoRemoto(val cargo: String, val rol: String, val foto: String?)
+data class PresenciaEquipo(val enLinea: Boolean, val perfil: PerfilEquipoRemoto? = null)
 data class EnvioEquipo(val id: String, val texto: String)
 data class GrupoEquipo(val miembros: List<MiembroEquipo>, val mensajes: List<MensajeEquipo>)
 

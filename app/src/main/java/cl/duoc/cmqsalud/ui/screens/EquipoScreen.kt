@@ -1,5 +1,7 @@
 package cl.duoc.cmqsalud.ui.screens
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,6 +29,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -35,16 +38,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cl.duoc.cmqsalud.data.remote.GrupoEquipo
+import cl.duoc.cmqsalud.data.RolDemo
 import cl.duoc.cmqsalud.model.MensajeEquipo
 import cl.duoc.cmqsalud.model.MiembroEquipo
 import cl.duoc.cmqsalud.ui.components.AppHeader
 import cl.duoc.cmqsalud.ui.components.AvatarPerfil
 import cl.duoc.cmqsalud.viewmodel.EquipoViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
+import java.util.Base64
 
 @Composable
-fun EquipoScreen(viewModel: EquipoViewModel) {
+fun EquipoScreen(viewModel: EquipoViewModel, onConfigurarServidor: () -> Unit) {
     val local by viewModel.grupoLocal.collectAsStateWithLifecycle(GrupoEquipo(emptyList(), emptyList()))
     val remoto by viewModel.compartido.collectAsStateWithLifecycle()
     val accion by viewModel.accion.collectAsStateWithLifecycle()
@@ -83,6 +90,7 @@ fun EquipoScreen(viewModel: EquipoViewModel) {
                     } else if (viewModel.servicioConfigurado) {
                         TextButton(onClick = { viewModel.limpiarError(); invitar = true }) { Text("Unirse a grupo compartido") }
                     }
+                    TextButton(onClick = onConfigurarServidor) { Text("Configurar servidor") }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -104,10 +112,11 @@ fun EquipoScreen(viewModel: EquipoViewModel) {
                 }
             } else {
                 val mensajes = grupo?.mensajes.orEmpty()
+                val integrantes = remember(grupo) { grupo?.miembros.orEmpty().associateBy { it.id } }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), reverseLayout = true,
                     verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)) {
                     items(mensajes, key = { "${it.autorId}/${it.id}" }) { mensaje ->
-                        BurbujaMensaje(mensaje, mensaje.autorId == miId)
+                        BurbujaMensaje(mensaje, mensaje.autorId == miId, integrantes[mensaje.autorId])
                     }
                     if (grupo != null && mensajes.isEmpty()) item {
                         Text("Todavía no hay mensajes.", style = MaterialTheme.typography.bodyMedium)
@@ -139,11 +148,12 @@ fun EquipoScreen(viewModel: EquipoViewModel) {
         var codigo by remember { mutableStateOf("") }
         var alias by remember { mutableStateOf("") }
         AlertDialog(
-            onDismissRequest = { if (!accion.ejecutando) invitar = false },
+            onDismissRequest = { if (!accion.ejecutando) { invitar = false; viewModel.limpiarError() } },
             title = { Text("Unirse al grupo de prueba") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Pide una invitación individual a quien organiza la demostración y usa un alias ficticio.")
+                    Text("Tu rol, tu cargo y tu foto de perfil serán visibles para el grupo.", style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(alias, { alias = it.take(60) }, label = { Text("Alias de prueba") }, singleLine = true)
                     OutlinedTextField(codigo, { codigo = it.take(64) }, label = { Text("Código de invitación") }, singleLine = true)
                     accion.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -154,7 +164,7 @@ fun EquipoScreen(viewModel: EquipoViewModel) {
                     onClick = { viewModel.unirse(codigo, alias) { invitar = false } }) { Text("Unirme") }
             },
             dismissButton = {
-                TextButton(enabled = !accion.ejecutando, onClick = { invitar = false }) { Text("Cancelar") }
+                TextButton(enabled = !accion.ejecutando, onClick = { invitar = false; viewModel.limpiarError() }) { Text("Cancelar") }
             }
         )
     }
@@ -179,10 +189,14 @@ fun EquipoScreen(viewModel: EquipoViewModel) {
 private fun FilaFuncionario(miembro: MiembroEquipo, soyYo: Boolean, actualizado: Boolean) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        AvatarPerfil(miembro.nombre)
+        AvatarEquipo(miembro.nombre, miembro.foto)
         Column(Modifier.weight(1f)) {
             Text(if (soyYo) "${miembro.nombre} (tú)" else miembro.nombre, style = MaterialTheme.typography.titleSmall)
-            if (miembro.cargo.isNotBlank()) Text(miembro.cargo, style = MaterialTheme.typography.bodySmall)
+            val rol = etiquetaRol(miembro.rol)
+            rol?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            if (miembro.cargo.isNotBlank() && miembro.cargo != rol) {
+                Text(miembro.cargo, style = MaterialTheme.typography.bodySmall)
+            }
         }
         Text(when {
             !actualizado -> "Sin confirmar"
@@ -195,7 +209,7 @@ private fun FilaFuncionario(miembro: MiembroEquipo, soyYo: Boolean, actualizado:
 }
 
 @Composable
-private fun BurbujaMensaje(mensaje: MensajeEquipo, propio: Boolean) {
+private fun BurbujaMensaje(mensaje: MensajeEquipo, propio: Boolean, miembro: MiembroEquipo?) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = if (propio) Arrangement.End else Arrangement.Start) {
         Surface(
             shape = MaterialTheme.shapes.large,
@@ -203,11 +217,39 @@ private fun BurbujaMensaje(mensaje: MensajeEquipo, propio: Boolean) {
             modifier = Modifier.fillMaxWidth(.84f)
         ) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(if (propio) "Tú" else mensaje.autor, style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    AvatarEquipo(mensaje.autor, miembro?.foto, tamano = 32.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text(if (propio) "${mensaje.autor} (tú)" else mensaje.autor,
+                            style = MaterialTheme.typography.labelLarge)
+                        etiquetaRol(miembro?.rol ?: mensaje.rolAutor)?.let {
+                            Text(it, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
                 Text(mensaje.texto, style = MaterialTheme.typography.bodyMedium)
                 val hora = remember(mensaje.fecha) { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(mensaje.fecha)) }
                 Text(hora, Modifier.align(Alignment.End), style = MaterialTheme.typography.labelSmall)
             }
         }
     }
+}
+
+private fun etiquetaRol(codigo: String?) = RolDemo.entries.firstOrNull { it.name == codigo }?.etiqueta
+
+@Composable
+private fun AvatarEquipo(nombre: String, codigo: String?, tamano: androidx.compose.ui.unit.Dp = 44.dp) {
+    val foto by produceState<Bitmap?>(null, codigo) {
+        value = if (codigo == null || codigo.length > 16_384) null else withContext(Dispatchers.IO) {
+            runCatching {
+                val datos = Base64.getDecoder().decode(codigo)
+                val dimensiones = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(datos, 0, datos.size, dimensiones)
+                if (dimensiones.outWidth in 1..256 && dimensiones.outHeight in 1..256) {
+                    BitmapFactory.decodeByteArray(datos, 0, datos.size)
+                } else null
+            }.getOrNull()
+        }
+    }
+    AvatarPerfil(nombre, foto, tamano)
 }

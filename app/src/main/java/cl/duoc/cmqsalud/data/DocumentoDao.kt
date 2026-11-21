@@ -34,14 +34,15 @@ interface DocumentoDao {
         AND NOT EXISTS (SELECT 1 FROM cambios_documento c WHERE c.documentoId = documentos.id)""")
     suspend fun eliminarDefinitivamente(id: Int): Int
 
-    @Query("""SELECT (SELECT COUNT(*) FROM documentos WHERE adjuntoUri = :uri) +
-        (SELECT COUNT(*) FROM cambios_documento WHERE anterior_adjuntoUri = :uri OR propuesta_adjuntoUri = :uri)""")
-    suspend fun contarReferenciasAdjunto(uri: String): Int
-
     @Query("""SELECT adjuntoUri FROM documentos WHERE adjuntoUri IS NOT NULL
         UNION SELECT anterior_adjuntoUri FROM cambios_documento WHERE anterior_adjuntoUri IS NOT NULL
         UNION SELECT propuesta_adjuntoUri FROM cambios_documento WHERE propuesta_adjuntoUri IS NOT NULL""")
-    suspend fun todasUrisAdjuntas(): List<String>
+    suspend fun urisAdjuntasAnteriores(): List<String>
+
+    @Query("""SELECT adjuntos FROM documentos
+        UNION SELECT anterior_adjuntos FROM cambios_documento
+        UNION SELECT propuesta_adjuntos FROM cambios_documento""")
+    suspend fun listasAdjuntas(): List<String>
 
     @Query("SELECT * FROM documentos WHERE id = :id LIMIT 1")
     suspend fun buscarPorId(id: Int): Documento?
@@ -81,4 +82,12 @@ interface DocumentoDao {
 
     @Update
     suspend fun actualizarCambio(cambio: CambioDocumento): Int
+}
+
+internal suspend fun DocumentoDao.urisAdjuntasReferenciadas(): Set<String> {
+    val conversor = ConversorAdjuntos()
+    return buildSet {
+        addAll(urisAdjuntasAnteriores())
+        listasAdjuntas().forEach { lista -> conversor.desdeJson(lista).forEach { add(it.uri) } }
+    }
 }

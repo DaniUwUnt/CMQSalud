@@ -22,6 +22,9 @@ import cl.duoc.cmqsalud.data.DocumentoRepository
 import cl.duoc.cmqsalud.data.EquipoRepository
 import cl.duoc.cmqsalud.data.remote.EnvioEquipo
 import cl.duoc.cmqsalud.data.RolDemo
+import cl.duoc.cmqsalud.data.urisAdjuntasReferenciadas
+import cl.duoc.cmqsalud.model.AdjuntoDocumento
+import cl.duoc.cmqsalud.model.ContrasenaRegistro
 import cl.duoc.cmqsalud.model.Documento
 import cl.duoc.cmqsalud.model.ReglasRevision
 import kotlinx.coroutines.flow.first
@@ -36,6 +39,58 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class Hito2InstrumentedTest {
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+
+    @Test
+    fun crearCuentaDebilEsRechazadoPorRepositorio() = enMemoria { auth, _, _ ->
+        crearCuentas(auth)
+        val incompleta = datos(8, "Alta de prueba", "alta@cmq.test", RolDemo.FUNCIONARIO, "Salud Norte")
+        assertEquals(ContrasenaRegistro.REQUISITOS, auth.registrar(incompleta, "a12345678"))
+        assertFalse(auth.listarCuentas(SOPORTE).any { it.correo == incompleta.correo })
+        assertNull(auth.registrar(incompleta, CLAVE))
+    }
+
+    @Test
+    fun adjuntosSeConservanEnVigenciaHistorialYPapelera() = enMemoria { auth, db, archivos ->
+        crearCuentas(auth)
+        ingresar(auth, RRHH)
+        val repo = DocumentoRepository(db, auth, archivos)
+        val dao = db.documentoDao()
+        val titular = auth.titularesDisponibles().single { it.correo == MARTA }
+        val foto = File.createTempFile("adjunto_ev3_", ".jpg", archivos.filesDir)
+        val pdf = File.createTempFile("adjunto_ev3_", ".pdf", archivos.filesDir)
+        val nuevaFoto = File.createTempFile("adjunto_ev3_", ".jpg", archivos.filesDir)
+        val archivoSoloPapelera = File.createTempFile("adjunto_ev3_", ".pdf", archivos.filesDir)
+        val temporales = listOf(foto, pdf, nuevaFoto, archivoSoloPapelera)
+        fun adjunto(archivo: File, nombre: String) = AdjuntoDocumento(Uri.fromFile(archivo).toString(), nombre)
+        try {
+            val iniciales = listOf(adjunto(foto, "Fotografía.jpg"), adjunto(pdf, "Evidencia.pdf"))
+            val fragil = documento("Contrato de ensayo", "Contrato", titular.id).copy(adjuntos = iniciales)
+            val id = repo.guardar(fragil).toInt()
+            assertEquals(iniciales, dao.buscarPorId(id)?.archivos())
+            assertTrue(repo.revisar(id, null, ReglasRevision.APROBADO, ""))
+            ingresar(auth, MARTA)
+            val vigente = requireNotNull(repo.observarPorId(id).first())
+            val propuestos = listOf(iniciales.last(), adjunto(nuevaFoto, "Fotografía nueva.jpg"))
+            assertTrue(repo.actualizar(vigente.copy(adjuntos = propuestos)))
+            val cambio = requireNotNull(dao.cambioPendiente(id))
+            assertEquals(iniciales, dao.buscarPorId(id)?.archivos())
+            assertEquals(iniciales, cambio.anterior.archivos())
+            assertEquals(propuestos, cambio.propuesta.archivos())
+            ingresar(auth, RRHH)
+            assertTrue(repo.revisar(id, cambio.id, ReglasRevision.APROBADO, ""))
+            assertEquals(propuestos, dao.buscarPorId(id)?.archivos())
+            val conArchivoCompartido = fragil.copy(nombre = "Otro contrato", adjuntos =
+                listOf(iniciales.first(), adjunto(archivoSoloPapelera, "Anexo.pdf")))
+            val otroId = repo.guardar(conArchivoCompartido).toInt()
+            repo.eliminar(requireNotNull(dao.buscarPorId(otroId)))
+            assertTrue(repo.borrarDefinitivamente(otroId))
+            assertTrue(foto.exists())
+            assertFalse(archivoSoloPapelera.exists())
+            assertTrue(iniciales.all { it.uri in dao.urisAdjuntasReferenciadas() })
+        } finally {
+            temporales.forEach(File::delete)
+        }
+    }
 
     @Test
     fun equipoLocalDistingueSesionDeCuentaHabilitadaYConservaMensajes() = enMemoria { auth, db, archivos ->
@@ -56,6 +111,7 @@ class Hito2InstrumentedTest {
         val otro = requireNotNull(auth.sesionActual())
         val recibido = repo.grupoLocal(otro.id).first().mensajes.single()
         assertEquals(marta.id, recibido.autorId)
+        assertEquals(RolDemo.FUNCIONARIO.name, recibido.rolAutor)
         assertEquals("Mensaje de ensayo", recibido.texto)
         assertTrue(repo.grupoLocal(marta.id).first().mensajes.isEmpty())
         assertTrue(runCatching { repo.enviarLocal(marta.id, mensaje) }.isFailure)
@@ -66,8 +122,9 @@ class Hito2InstrumentedTest {
     }
 
     @Test
-    fun fotoEsPrivadaDeLaCuentaYSePuedeQuitar() = enMemoria { auth, _, archivos ->
+    fun fotoEsPrivadaDeLaCuentaYSePuedeQuitar() = enMemoria { auth, db, archivos ->
         crearCuentas(auth)
+        val equipo = EquipoRepository(archivos, auth, db.equipoDao(), api = null, baseUrl = "")
         ingresar(auth, MARTA)
         val marta = requireNotNull(auth.sesionActual())
         val imagen = File.createTempFile("foto_perfil_", ".png", archivos.cacheDir)
@@ -78,12 +135,15 @@ class Hito2InstrumentedTest {
             assertNull(auth.actualizarFoto(marta.id, Uri.fromFile(imagen)))
             assertEquals(512, auth.fotoActual(marta.id)?.width)
             ingresar(auth, DIEGO)
+            val diego = requireNotNull(auth.sesionActual())
             assertNull(auth.fotoActual(marta.id))
+            assertNotNull(equipo.grupoLocal(diego.id).first().miembros.single { it.id == marta.id }.foto)
             assertNotNull(auth.actualizarFoto(marta.id, null))
             ingresar(auth, MARTA)
             assertNotNull(auth.fotoActual(marta.id))
             assertNull(auth.actualizarFoto(marta.id, null))
             assertNull(auth.fotoActual(marta.id))
+            assertNull(equipo.grupoLocal(marta.id).first().miembros.single { it.id == marta.id }.foto)
         } finally {
             bitmap.recycle()
             imagen.delete()
@@ -224,8 +284,9 @@ class Hito2InstrumentedTest {
                           accion TEXT NOT NULL, descripcion TEXT NOT NULL, fecha INTEGER NOT NULL
                         )""")
                         db.execSQL("CREATE INDEX index_auditoria_documentos_documentoId ON auditoria_documentos (documentoId)")
-                        db.execSQL("""INSERT INTO documentos (id,nombre,tipo,funcionario,estado,fechaCarga,fechaModificacion)
-                            VALUES (1,'Contrato anterior','Contrato','Nombre histórico','Aprobado',1,2)""")
+                        db.execSQL("""INSERT INTO documentos (id,nombre,tipo,funcionario,estado,fechaCarga,fechaModificacion,
+                            adjuntoUri,adjuntoNombre) VALUES (1,'Contrato anterior','Contrato','Nombre histórico','Aprobado',1,2,
+                            'content://ensayo/adjunto','Anexo histórico.pdf')""")
                         db.execSQL("""INSERT INTO auditoria_documentos (documentoId,documentoNombre,actorCorreo,
                             actorNombre,accion,descripcion,fecha)
                             VALUES (1,'Contrato anterior','anterior@cmq.test','Archivo','CREACIÓN','Registro previo',1)""")
@@ -234,13 +295,14 @@ class Hito2InstrumentedTest {
                 }).build()
             FrameworkSQLiteOpenHelperFactory().create(configuracion).use { it.writableDatabase }
             val db = Room.databaseBuilder(context, CMQDatabase::class.java, nombre)
-                .addMigrations(CMQDatabase.MIGRATION_5_6, CMQDatabase.MIGRATION_6_7).build()
+                .addMigrations(CMQDatabase.MIGRATION_5_6, CMQDatabase.MIGRATION_6_7, CMQDatabase.MIGRATION_7_8).build()
             try {
                     runBlocking {
                         val contrato = requireNotNull(db.documentoDao().buscarPorId(1))
                         assertEquals("Contrato anterior", contrato.nombre)
                         assertEquals(2L, contrato.fechaModificacion)
                         assertNull(contrato.titularId)
+                        assertEquals("Anexo histórico.pdf", contrato.archivos().single().nombre)
                         assertEquals(1, db.documentoDao().observarHistorial(1).first().size)
                         assertTrue(db.documentoDao().observarCambiosDocumento(1).first().isEmpty())
                     }

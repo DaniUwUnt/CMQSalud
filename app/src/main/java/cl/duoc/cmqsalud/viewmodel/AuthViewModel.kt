@@ -10,6 +10,7 @@ import cl.duoc.cmqsalud.data.AccesoBiometrico
 import cl.duoc.cmqsalud.data.CuentaRapida
 import cl.duoc.cmqsalud.data.DatosRegistroUsuario
 import cl.duoc.cmqsalud.model.ValidacionRut
+import cl.duoc.cmqsalud.model.ContrasenaRegistro
 import cl.duoc.cmqsalud.model.RegionesComunasChile
 import cl.duoc.cmqsalud.data.CuentaAdministrable
 import cl.duoc.cmqsalud.data.EventoAdmin
@@ -37,9 +38,11 @@ data class AuthUiState(
     val mensaje: String? = null,
     val erroresRegistro: Map<String, String> = emptyMap(),
     val cuentaRapida: CuentaRapida? = null,
-    val mostrarContrasena: Boolean = false,
+    val modoIngreso: ModoIngreso = ModoIngreso.RAPIDO,
     val versionFoto: Long = 0L
 )
+
+enum class ModoIngreso { RAPIDO, CONTRASENA_RECORDADA, OTRA_CUENTA }
 
 data class AdministracionUiState(
     val cuentas: List<CuentaAdministrable> = emptyList(),
@@ -50,7 +53,7 @@ data class AdministracionUiState(
 
 enum class AccionAdmin { DESHABILITAR, REACTIVAR }
 
-class AuthViewModel(private val repository: AuthRepository) : ViewModel() {
+class AuthViewModel(internal val repository: AuthRepository) : ViewModel() {
     private val _estado = MutableStateFlow(AuthUiState(
         usuario = repository.sesionInicial(), cuentaRapida = repository.cuentaRapida()
     ))
@@ -108,9 +111,18 @@ class AuthViewModel(private val repository: AuthRepository) : ViewModel() {
     }
 
     fun iniciarSesion(correo: String, clave: String) {
-        if (_estado.value.procesando) return
         val correoErr = if (!Patterns.EMAIL_ADDRESS.matcher(correo.trim()).matches())
             "Ingresa un correo electrónico válido." else null
+        iniciar(correoErr, clave) { repository.iniciarSesion(correo, clave) }
+    }
+
+    fun iniciarSesionRecordada(clave: String) {
+        val id = _estado.value.cuentaRapida?.id ?: return
+        iniciar(null, clave) { repository.iniciarSesionRecordada(id, clave) }
+    }
+
+    private fun iniciar(correoErr: String?, clave: String, autenticar: () -> String?) {
+        if (_estado.value.procesando) return
         val claveErr = if (clave.isBlank()) "La contraseña es obligatoria." else null
         _estado.update {
             it.copy(correoError = correoErr, claveError = claveErr, mensaje = null)
@@ -119,19 +131,19 @@ class AuthViewModel(private val repository: AuthRepository) : ViewModel() {
 
         _estado.update { it.copy(procesando = true) }
         viewModelScope.launch {
-            val error = withContext(Dispatchers.Default) { repository.iniciarSesion(correo, clave) }
+            val error = withContext(Dispatchers.Default) { autenticar() }
             _estado.update {
                 it.copy(procesando = false, usuario = if (error == null) repository.sesionActual() else null,
-                    mensaje = error)
+                    mensaje = error, cuentaRapida = repository.cuentaRapida())
             }
         }
     }
 
     fun biometriaDisponible() = repository.biometriaDisponible()
 
-    fun mostrarContrasena(mostrar: Boolean) {
+    fun cambiarModoIngreso(modo: ModoIngreso) {
         limpiarErrores()
-        _estado.update { it.copy(mostrarContrasena = mostrar) }
+        _estado.update { it.copy(modoIngreso = modo) }
     }
 
     fun prepararBiometria(clave: String?, mostrar: (Cipher, Boolean) -> Unit) {
@@ -187,7 +199,8 @@ class AuthViewModel(private val repository: AuthRepository) : ViewModel() {
             withContext(Dispatchers.IO) { repository.cancelarBiometria(operacion) }
             _estado.update {
                 it.copy(procesando = false, mensaje = mensaje,
-                    mostrarContrasena = it.mostrarContrasena || (usarContrasena && !operacion.alta))
+                    modoIngreso = if (usarContrasena && !operacion.alta) ModoIngreso.CONTRASENA_RECORDADA
+                    else it.modoIngreso)
             }
         }
     }
@@ -268,8 +281,7 @@ class AuthViewModel(private val repository: AuthRepository) : ViewModel() {
             errores["region"] = "Selecciona una región."
         if (!RegionesComunasChile.comunaValida(datos.region, datos.comuna))
             errores["comuna"] = "Selecciona una comuna de la región indicada."
-        if (clave.length < 8 || !clave.any(Char::isLetter) || !clave.any(Char::isDigit))
-            errores["clave"] = "Mínimo 8 caracteres con letras y números."
+        if (!ContrasenaRegistro.valida(clave)) errores["clave"] = ContrasenaRegistro.REQUISITOS
         if (clave != confirmacion || confirmacion.isBlank())
             errores["confirmacion"] = "Las contraseñas no coinciden."
         _estado.update { it.copy(erroresRegistro = errores, mensaje = null) }
