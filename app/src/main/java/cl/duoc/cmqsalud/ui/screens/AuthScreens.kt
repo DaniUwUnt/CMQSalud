@@ -80,7 +80,11 @@ fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapi
         clave = ""
         viewModel.cambiarModoIngreso(it)
     }
-    AuthScaffold(titulo = "Bienvenido/a", subtitulo = "Ingresa a tu espacio documental de prueba") {
+    AuthScaffold(
+        titulo = cuentaRecordada?.let { "Hola, ${it.nombre}" } ?: "Bienvenido/a",
+        subtitulo = if (cuentaRecordada != null) "Ingresa tu contraseña para continuar."
+            else "Ingresa a tu espacio documental de prueba"
+    ) {
         if (cuenta != null && estado.modoIngreso == ModoIngreso.RAPIDO) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -112,8 +116,6 @@ fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapi
                     error = estado.correoError,
                     tipo = KeyboardType.Email
                 )
-            } else {
-                Text("Hola, ${cuentaRecordada.nombre}", style = MaterialTheme.typography.titleLarge)
             }
             CampoAcceso(
                 valor = clave,
@@ -153,13 +155,15 @@ fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapi
                 }
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        ClaveUnicaPropuesta()
-        Text("Las cuentas las habilita el administrador designado por RR. HH.",
-            style = MaterialTheme.typography.bodyMedium)
-        if (viewModel.requiereConfiguracion()) {
-            OutlinedButton(onClick = { viewModel.limpiarErrores(); onIrRegistro() },
-                modifier = Modifier.fillMaxWidth()) { Text("Configurar administración del piloto") }
+        if (cuentaRecordada == null) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            ClaveUnicaPropuesta()
+            Text("Las cuentas las habilita el administrador designado por RR. HH.",
+                style = MaterialTheme.typography.bodyMedium)
+            if (viewModel.requiereConfiguracion()) {
+                OutlinedButton(onClick = { viewModel.limpiarErrores(); onIrRegistro() },
+                    modifier = Modifier.fillMaxWidth()) { Text("Configurar administración del piloto") }
+            }
         }
     }
 
