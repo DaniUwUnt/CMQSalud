@@ -70,7 +70,12 @@ fun EquipoScreen(viewModel: EquipoViewModel) {
                         !compartido -> "El chat y la presencia local se ven en esta instalación."
                         remoto.sinConexion -> "Sin conexión al grupo. Presencia sin confirmar."
                         grupo == null -> "Conectando al grupo…"
-                        else -> "${grupo.miembros.count { it.enLinea }} en línea · ${grupo.miembros.count { !it.enLinea }} desconectados"
+                        else -> {
+                            val enLinea = grupo.miembros.count { it.enLinea }
+                            val desconectados = grupo.miembros.size - enLinea
+                            val estadoDesconexion = if (desconectados == 1) "desconectado" else "desconectados"
+                            "$enLinea en línea · $desconectados $estadoDesconexion"
+                        }
                     }
                     Text(estado, style = MaterialTheme.typography.bodySmall)
                     if (compartido) {
@@ -100,7 +105,7 @@ fun EquipoScreen(viewModel: EquipoViewModel) {
             } else {
                 val mensajes = grupo?.mensajes.orEmpty()
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), reverseLayout = true,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)) {
                     items(mensajes, key = { "${it.autorId}/${it.id}" }) { mensaje ->
                         BurbujaMensaje(mensaje, mensaje.autorId == miId)
                     }
