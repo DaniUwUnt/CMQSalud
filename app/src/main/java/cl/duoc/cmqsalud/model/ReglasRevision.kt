@@ -8,6 +8,12 @@ object ReglasRevision {
 
     val estados = listOf(PENDIENTE, APROBADO, RECHAZADO)
 
+    fun estadoOpuesto(estado: String): String? = when (estado) {
+        APROBADO -> RECHAZADO
+        RECHAZADO -> APROBADO
+        else -> null
+    }
+
     fun errorRevision(nuevoEstado: String, observacion: String): String? = when {
         nuevoEstado !in listOf(APROBADO, RECHAZADO) -> "Selecciona Aprobar o Rechazar."
         nuevoEstado == RECHAZADO && observacion.isBlank() -> "Indica el motivo del rechazo."

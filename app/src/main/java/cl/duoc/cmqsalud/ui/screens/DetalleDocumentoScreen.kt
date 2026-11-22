@@ -35,9 +35,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cl.duoc.cmqsalud.data.AdjuntoUtils
+import cl.duoc.cmqsalud.data.PapeleraRetencion
 import cl.duoc.cmqsalud.model.ReglasRevision
 import cl.duoc.cmqsalud.model.CambioDocumento
 import cl.duoc.cmqsalud.model.AdjuntoDocumento
+import cl.duoc.cmqsalud.model.Documento
 import cl.duoc.cmqsalud.ui.components.AppHeader
 import cl.duoc.cmqsalud.ui.components.MiniaturaAdjunto
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
@@ -96,6 +98,7 @@ fun DetalleDocumentoScreen(
     var observacionNueva by remember(id) { mutableStateOf("") }
     var revisando by remember { mutableStateOf(false) }
     var resultadoRevision by remember { mutableStateOf<String?>(null) }
+    var decisionParaRectificar by remember(id) { mutableStateOf<Documento?>(null) }
 
     val abrirAdjunto: (AdjuntoDocumento) -> Unit = {
         errorAlAbrir = AdjuntoUtils.abrir(context, it.uri, it.nombre)
@@ -152,11 +155,13 @@ fun DetalleDocumentoScreen(
                 pendiente?.let {
                     TarjetaVersion(it, esPendiente = true, onAbrir = abrirAdjunto)
                 }
-                if (viewModel.puedeRevisar(actual) &&
+                val puedeRevisar = viewModel.puedeRevisar(actual)
+                if (puedeRevisar &&
                     (pendiente != null || actual.estado == ReglasRevision.PENDIENTE)) {
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Resolver revisión", style = MaterialTheme.typography.titleMedium)
+                            Text(if (pendiente == null) "Resolver documento" else "Resolver corrección",
+                                style = MaterialTheme.typography.titleMedium)
                             if (pendiente != null) {
                                 Text("Al aprobar se publica la corrección. Al rechazar se conserva la versión vigente.",
                                     style = MaterialTheme.typography.bodySmall)
@@ -191,7 +196,11 @@ fun DetalleDocumentoScreen(
                                         resultadoRevision = null
                                         viewModel.revisarDocumento(actual.id, pendiente?.id, ReglasRevision.RECHAZADO, observacionNueva) { error ->
                                             revisando = false
-                                            resultadoRevision = error ?: "Rechazo registrado con su motivo."
+                                            resultadoRevision = error ?: if (pendiente == null) {
+                                                "Documento rechazado."
+                                            } else {
+                                                "Corrección rechazada. Se conserva la versión vigente."
+                                            }
                                             if (error == null) observacionNueva = ""
                                         }
                                     },
@@ -200,10 +209,17 @@ fun DetalleDocumentoScreen(
                                     modifier = Modifier.weight(1f)
                                 ) { Text("Rechazar") }
                             }
-                            resultadoRevision?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                         }
                     }
                 }
+                if (puedeRevisar && pendiente == null && ReglasRevision.estadoOpuesto(actual.estado) != null) {
+                    OutlinedButton(
+                        onClick = { resultadoRevision = null; decisionParaRectificar = actual },
+                        enabled = !revisando,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Rectificar decisión") }
+                }
+                resultadoRevision?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 if (cambios.isNotEmpty()) {
                     val resueltas = cambios.filter { it.estado != ReglasRevision.PENDIENTE }
                     OutlinedButton(onClick = { versionesExpandidas = !versionesExpandidas },
@@ -252,48 +268,49 @@ fun DetalleDocumentoScreen(
                 errorAlEliminar?.let {
                     Text(it, color = MaterialTheme.colorScheme.error)
                 }
-                if (viewModel.puedeRetirar(actual) && cambios.isEmpty()) {
-                Button(
-                    onClick = { mostrarConfirmacion = true },
-                    enabled = !eliminando,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (eliminando) "Eliminando..." else "Eliminar documento")
-                }
-                if (mostrarConfirmacion) {
-                    AlertDialog(
-                        onDismissRequest = { if (!eliminando) mostrarConfirmacion = false },
-                        title = { Text("¿Eliminar documento?") },
-                        text = { Text("El documento irá a la papelera por 20 días. Durante ese plazo RR. HH. podrá restaurarlo. Después se eliminará definitivamente y quedará un evento en la bitácora.") },
-                        confirmButton = {
-                            TextButton(
-                                enabled = !eliminando,
-                                onClick = {
-                                    mostrarConfirmacion = false
-                                    eliminando = true
-                                    errorAlEliminar = null
-                                    viewModel.eliminarDocumento(actual) { eliminado ->
-                                        if (eliminado) onVolver()
-                                        else {
-                                            eliminando = false
-                                            errorAlEliminar = "No fue posible eliminar el documento."
+                if (viewModel.puedeRetirar(actual)) {
+                    OutlinedButton(
+                        onClick = { mostrarConfirmacion = true },
+                        enabled = !eliminando && !revisando,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (eliminando) "Enviando a papelera…" else "Enviar a papelera",
+                            color = MaterialTheme.colorScheme.error)
+                    }
+                    if (mostrarConfirmacion) {
+                        val conPlazo = PapeleraRetencion.admiteBorradoDefinitivo(actual, cambios.isNotEmpty())
+                        AlertDialog(
+                            onDismissRequest = { mostrarConfirmacion = false },
+                            title = { Text("¿Enviar a papelera?") },
+                            text = {
+                                Text(if (conPlazo) {
+                                    "RR. HH. podrá restaurarlo durante 20 días. Luego se eliminará y se conservará su evento de auditoría."
+                                } else {
+                                    "El documento saldrá del listado. RR. HH. podrá restaurarlo con su estado, adjuntos e historial."
+                                })
+                            },
+                            confirmButton = {
+                                TextButton(
+                                    enabled = !eliminando,
+                                    onClick = {
+                                        mostrarConfirmacion = false
+                                        eliminando = true
+                                        errorAlEliminar = null
+                                        viewModel.eliminarDocumento(actual) { eliminado ->
+                                            if (eliminado) onVolver()
+                                            else {
+                                                eliminando = false
+                                                errorAlEliminar = "No fue posible enviar el documento a papelera."
+                                            }
                                         }
                                     }
-                                }
-                            ) { Text("Sí, retirar", color = MaterialTheme.colorScheme.error) }
-                        },
-                        dismissButton = {
-                            TextButton(
-                                enabled = !eliminando,
-                                onClick = { mostrarConfirmacion = false }
-                            ) { Text("Cancelar") }
-                        }
-                    )
-                }
+                                ) { Text("Enviar", color = MaterialTheme.colorScheme.error) }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { mostrarConfirmacion = false }) { Text("Cancelar") }
+                            }
+                        )
+                    }
                 }
             }
             OutlinedButton(onClick = onVolver, modifier = Modifier.fillMaxWidth()) {
@@ -301,6 +318,61 @@ fun DetalleDocumentoScreen(
             }
         }
     }
+
+    decisionParaRectificar?.let { decision ->
+        DialogoRectificacion(
+            documento = decision,
+            viewModel = viewModel,
+            onCerrar = { decisionParaRectificar = null },
+            onRectificada = {
+                decisionParaRectificar = null
+                resultadoRevision = "Decisión rectificada y registrada en el historial."
+            }
+        )
+    }
+}
+
+@Composable
+private fun DialogoRectificacion(
+    documento: Documento, viewModel: DocumentoViewModel, onCerrar: () -> Unit, onRectificada: () -> Unit
+) {
+    val nuevoEstado = ReglasRevision.estadoOpuesto(documento.estado) ?: return
+    var motivo by rememberSaveable(documento.id) { mutableStateOf("") }
+    var guardando by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = { if (!guardando) onCerrar() },
+        title = { Text("Rectificar decisión") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("El estado del documento cambiará de ${documento.estado} a $nuevoEstado. Sus archivos y versiones seguirán disponibles.")
+                OutlinedTextField(
+                    value = motivo,
+                    onValueChange = { motivo = it.take(500); error = null },
+                    label = { Text("Motivo de la rectificación") },
+                    enabled = !guardando,
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 4
+                )
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = !guardando && motivo.isNotBlank(),
+                onClick = {
+                    guardando = true
+                    viewModel.rectificarDecision(documento, motivo) { resultado ->
+                        guardando = false
+                        if (resultado == null) onRectificada() else error = resultado
+                    }
+                }
+            ) { Text("Confirmar rectificación") }
+        },
+        dismissButton = {
+            TextButton(onClick = onCerrar, enabled = !guardando) { Text("Cancelar") }
+        }
+    )
 }
 
 @Composable

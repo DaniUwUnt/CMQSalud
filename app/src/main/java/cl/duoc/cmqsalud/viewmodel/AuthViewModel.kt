@@ -42,7 +42,7 @@ data class AuthUiState(
     val versionFoto: Long = 0L
 )
 
-enum class ModoIngreso { RAPIDO, CONTRASENA_RECORDADA, OTRA_CUENTA }
+enum class ModoIngreso { RAPIDO, CONTRASENA_RECORDADA }
 
 data class AdministracionUiState(
     val cuentas: List<CuentaAdministrable> = emptyList(),
@@ -206,7 +206,12 @@ class AuthViewModel(internal val repository: AuthRepository) : ViewModel() {
     }
 
     fun quitarBiometria() = operar(onResultado = { error ->
-        _estado.update { it.copy(mensaje = error ?: "Acceso rápido desactivado.") }
+        _estado.update {
+            if (error == null) it.copy(
+                modoIngreso = ModoIngreso.RAPIDO, correoError = null, claveError = null,
+                mensaje = "Acceso rápido desactivado."
+            ) else it.copy(mensaje = error)
+        }
     }) {
         repository.quitarBiometria()
         null

@@ -1,8 +1,8 @@
-# CMQ Salud 1.9.3-ev3
+# CMQ Salud 1.9.4-ev3
 
 ## Cuentas y alcance de la evaluación
 
-RR. HH. designa al administrador del piloto. Desde **Panel de administración**, el administrador crea, habilita y bloquea cuentas y asigna el perfil de acceso. El cargo permite describir la función de una persona y queda en la auditoría de gestión cuando se edita. Los permisos dependen del perfil y de las reglas de alcance documental. [Respuestas de la contraparte y decisiones del piloto](HITO_2_VCM.md).
+La contraparte enumera los cinco perfiles del MVP en la sección 1.3 de **Respuestas MVP**. Las secciones 1.1 y 1.2 sitúan la habilitación de cuentas en un administrador designado por RR. HH. Las secciones 2.1 a 2.3 delimitan la consulta y el trabajo documental por titular, dependencia, categoría y autorización. El **Panel de administración** permite gestionar cuentas, roles y ámbitos. El cargo opcional describe el puesto. [Contraste de requisitos y decisiones del Hito 2](HITO_2_VCM.md).
 
 IT3 pide conectar una función real de la app a un endpoint GET y mostrar carga, datos y error. El docente da usuarios como uno de los ejemplos válidos. El proyecto puede demostrar el GET del catálogo y ahora también la consulta autenticada del equipo. IT4 pide reglas comprobables con JUnit, evidencia y commits descriptivos. [Integración del catálogo y pruebas de EA3](EA3_CATALOGO_Y_PRUEBAS.md).
 
@@ -10,13 +10,27 @@ IT3 pide conectar una función real de la app a un endpoint GET y mostrar carga,
 
 1. Configura la administración del piloto en una instalación vacía. Crea dos cuentas ficticias y completa **Cargo (opcional)** cuando aporte contexto.
 2. Entra en **Equipo → Funcionarios**. En el modo local, la cuenta que está usando esta instalación figura **En línea** y las otras cuentas habilitadas figuran **Desconectado**. El panel de administración muestra **Habilitada** o **Bloqueada** como estado de acceso.
-3. En **Equipo → Chat general**, envía un mensaje de prueba. Cierra sesión e ingresa con otra cuenta de la misma instalación para verlo. El historial local se guarda en Room. El nombre y el rol del autor aparecen en los mensajes.
+3. En **Equipo → Chat general**, escribe y envía un mensaje de prueba con el teclado abierto. El campo y el botón de envío quedan sobre el teclado. Cierra sesión e ingresa con otra cuenta de la misma instalación para verlo. El historial local se guarda en Room. El nombre y el rol del autor aparecen en los mensajes.
 4. En **Mi perfil → Añadir foto**, selecciona una imagen del dispositivo. Puedes cambiarla o quitarla. Su miniatura se muestra en Inicio, en el directorio de funcionarios y junto a los mensajes.
-5. En **Mi perfil → Activar acceso biométrico**, acepta el uso de la biometría en el dispositivo, confirma tu contraseña y completa el diálogo de Android. **Bloquear aplicación** vuelve al ingreso. **Usar contraseña** para la cuenta recordada abre un único campo. **Usar otra cuenta** permite introducir otro correo y su contraseña. Al iniciar la app de nuevo tras terminar el proceso, se exige autenticación para la cuenta recordada.
+5. En **Mi perfil → Activar acceso biométrico**, acepta el uso de la biometría en el dispositivo, confirma tu contraseña y completa el diálogo de Android. **Bloquear aplicación** vuelve al ingreso. **Usar contraseña** para la cuenta recordada abre un único campo. **Olvidar acceso rápido** retira la habilitación biométrica de CMQ Salud y abre el ingreso por correo y contraseña. Volver a la misma cuenta requiere una nueva activación voluntaria para usar la biometría.
 6. Las cuentas nuevas requieren al menos ocho caracteres, una mayúscula, una minúscula y un número. En **¿Has olvidado tu contraseña?** quedó la propuesta de enviar al correo registrado un código temporal de un solo uso para restablecerla. La cuenta se autentica con su contraseña registrada mientras el servicio de recuperación está pendiente.
 7. En **Nuevo → Adjuntos**, puedes combinar fotos de cámara, imágenes y PDF en cualquier orden. Se pueden quitar por separado. El detalle permite abrir cada archivo y exportar cada PDF. El historial de las correcciones conserva los adjuntos de cada versión.
 
 El acceso rápido requiere biometría fuerte compatible y ya configurada. Android verifica la huella u otra modalidad fuerte enrolada. La app usa una clave de Android Keystore que requiere esa comprobación para cada operación. Cualquier biometría fuerte inscrita en el dispositivo puede autorizarla, por lo que se ofrece con consentimiento para un equipo personal.
+
+## Permisos documentales del piloto
+
+| Perfil | Ámbito y acciones implementadas |
+| --- | --- |
+| Funcionario | Consulta sus documentos y puede solicitar correcciones. Registra solicitudes de tipo **Permiso** a su nombre. |
+| Jefatura | Consulta documentos ordinarios de su unidad y el estado de sus licencias médicas. Resuelve y rectifica decisiones de permisos de esa unidad. |
+| Administrativo | Registra contratos, anexos laborales, certificados y permisos para su unidad y solicita correcciones. La autorización de antecedentes sensibles amplía los tipos permitidos dentro de la misma unidad. |
+| Recursos Humanos | Registra, revisa, rectifica y gestiona la papelera dentro de su ámbito. Los antecedentes sensibles requieren autorización explícita. |
+| Administrador del sistema | Gestiona cuentas, perfiles y auditoría operativa con referencias a los registros. |
+
+**Resolver corrección** aplica RF12 (secciones 3.2 a 3.4 de Respuestas MVP). Al rechazar, se conserva la versión vigente y se registra el motivo en la solicitud. **Rectificar decisión** cambia el estado del documento vigente de Aprobado a Rechazado o viceversa, con motivo obligatorio y registro de la transición. Se resuelve primero cualquier corrección pendiente. El titular y quien registró el documento pueden consultar la nueva decisión en **Seguimiento y avisos**.
+
+**Enviar a papelera** permite a RR. HH. retirar un documento activo en su ámbito. La restauración recupera estado, adjuntos e historial. Los documentos pendientes sin solicitudes de corrección tienen 20 días de retención y admiten borrado definitivo. Las decisiones resueltas y las versiones con historial de cambios se conservan en la papelera hasta que se restauren. La delimitación de la carga de permisos para Funcionario, la rectificación y las condiciones de papelera son decisiones de esta versión del piloto.
 
 ## Catálogo y grupo compartido de prueba
 

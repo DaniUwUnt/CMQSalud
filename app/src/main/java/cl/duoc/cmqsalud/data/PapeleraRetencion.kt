@@ -1,9 +1,15 @@
 package cl.duoc.cmqsalud.data
 
+import cl.duoc.cmqsalud.model.Documento
+import cl.duoc.cmqsalud.model.ReglasRevision
+
 import java.util.concurrent.TimeUnit
 
 /** Política del piloto: retención de 20 días desde el momento de eliminación lógica. */
 object PapeleraRetencion {
+    fun admiteBorradoDefinitivo(documento: Documento, tieneCambios: Boolean): Boolean =
+        documento.estado == ReglasRevision.PENDIENTE && !tieneCambios
+
     const val DIAS = 20
     const val MILISEGUNDOS: Long = 20L * 24L * 60L * 60L * 1000L
 

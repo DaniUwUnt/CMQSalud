@@ -45,8 +45,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cl.duoc.cmqsalud.data.DocumentoEnPapelera
 import cl.duoc.cmqsalud.data.PapeleraRetencion
-import cl.duoc.cmqsalud.model.Documento
 import cl.duoc.cmqsalud.model.EventoAuditoriaDocumento
 import cl.duoc.cmqsalud.ui.components.AdminPanelHeader
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
@@ -126,7 +126,7 @@ fun AuditoriaScreen(viewModel: DocumentoViewModel, onVolver: () -> Unit, mostrar
                 item {
                     Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("TODOS", "CREACIÓN", "SOLICITUD", "REENVÍO", "REVISIÓN", "ELIMINACIÓN",
+                        listOf("TODOS", "CREACIÓN", "SOLICITUD", "REENVÍO", "REVISIÓN", "RECTIFICACIÓN", "ELIMINACIÓN",
                             "RESTAURACIÓN", "PURGA AUTOMÁTICA", "PURGA MANUAL")
                             .forEach { opcion ->
                                 FilterChip(
@@ -161,12 +161,12 @@ fun AuditoriaScreen(viewModel: DocumentoViewModel, onVolver: () -> Unit, mostrar
                 item {
                     Text("Papelera recuperable", style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold)
-                    Text("Puedes restaurar documentos antes del vencimiento o borrarlos de forma definitiva.",
+                    Text("Los documentos restaurados vuelven al listado con su estado, archivos e historial.",
                         style = MaterialTheme.typography.bodyMedium)
                     Surface(color = MaterialTheme.colorScheme.primaryContainer,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.padding(top = 8.dp)) {
-                        Text("La retención de 20 días se aplica a documentos pendientes sin historial de cambios.",
+                        Text("El plazo de 20 días y el borrado definitivo se aplican a documentos pendientes sin historial de cambios.",
                             modifier = Modifier.padding(12.dp),
                             style = MaterialTheme.typography.bodySmall)
                     }
@@ -174,12 +174,12 @@ fun AuditoriaScreen(viewModel: DocumentoViewModel, onVolver: () -> Unit, mostrar
                 if (eliminados.isEmpty()) {
                     item { PanelVacio("La papelera está vacía", "No hay documentos pendientes de restauración.") }
                 }
-                items(eliminados, key = { it.id }) { documento ->
+                items(eliminados, key = { it.documento.id }) { entrada ->
                     DocumentoPapeleraCard(
-                        documento = documento,
+                        entrada = entrada,
                         operando = operando,
-                        onRestaurar = { confirmarRestauracion = documento.id },
-                        onEliminar = { confirmarBorrado = documento.id }
+                        onRestaurar = { confirmarRestauracion = entrada.documento.id },
+                        onEliminar = { confirmarBorrado = entrada.documento.id }
                     )
                 }
             }
@@ -243,19 +243,20 @@ private fun PanelVacio(titulo: String, descripcion: String) {
 
 @Composable
 private fun DocumentoPapeleraCard(
-    documento: Documento,
+    entrada: DocumentoEnPapelera,
     operando: Boolean,
     onRestaurar: () -> Unit,
     onEliminar: () -> Unit
 ) {
+    val documento = entrada.documento
     val fechaEliminacion = documento.deletedAt
-    val vencido = fechaEliminacion == null || PapeleraRetencion.vencido(fechaEliminacion)
+    val vencido = entrada.admiteBorradoDefinitivo && fechaEliminacion?.let { PapeleraRetencion.vencido(it) } == true
     Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(documento.nombre, style = MaterialTheme.typography.titleMedium,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text("#${documento.id} · ${documento.tipo}",
+            Text("#${documento.id} · ${documento.tipo} · ${documento.estado}",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary)
             Text("Funcionario: ${documento.funcionario}",
@@ -270,8 +271,10 @@ private fun DocumentoPapeleraCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             HorizontalDivider()
             if (fechaEliminacion != null) {
-                Text("Eliminado el ${formatoFecha(fechaEliminacion)}",
+                Text("En papelera desde ${formatoFecha(fechaEliminacion)}",
                     style = MaterialTheme.typography.bodySmall)
+            }
+            if (entrada.admiteBorradoDefinitivo && fechaEliminacion != null) {
                 Text("Eliminación prevista: ${formatoFecha(PapeleraRetencion.venceEn(fechaEliminacion))}",
                     style = MaterialTheme.typography.bodySmall)
                 Surface(
@@ -292,11 +295,13 @@ private fun DocumentoPapeleraCard(
                     Icon(Icons.Outlined.Restore, contentDescription = null)
                     Text(" Restaurar")
                 }
-                OutlinedButton(onClick = onEliminar, modifier = Modifier.weight(1f),
-                    enabled = !operando) {
-                    Icon(Icons.Outlined.DeleteForever, contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error)
-                    Text(" Borrar", color = MaterialTheme.colorScheme.error)
+                if (entrada.admiteBorradoDefinitivo) {
+                    OutlinedButton(onClick = onEliminar, modifier = Modifier.weight(1f),
+                        enabled = !operando) {
+                        Icon(Icons.Outlined.DeleteForever, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error)
+                        Text(" Borrar", color = MaterialTheme.colorScheme.error)
+                    }
                 }
             }
         }

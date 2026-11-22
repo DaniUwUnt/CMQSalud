@@ -4,11 +4,19 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -35,6 +43,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cl.duoc.cmqsalud.data.remote.GrupoEquipo
@@ -50,6 +59,7 @@ import java.text.DateFormat
 import java.util.Date
 import java.util.Base64
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun EquipoScreen(viewModel: EquipoViewModel, onConfigurarServidor: () -> Unit) {
     val local by viewModel.grupoLocal.collectAsStateWithLifecycle(GrupoEquipo(emptyList(), emptyList()))
@@ -62,35 +72,73 @@ fun EquipoScreen(viewModel: EquipoViewModel, onConfigurarServidor: () -> Unit) {
     var directorio by rememberSaveable { mutableStateOf(false) }
     var invitar by remember { mutableStateOf(false) }
     var salir by remember { mutableStateOf(false) }
-    var texto by remember(miId) { mutableStateOf("") }
+    var texto by rememberSaveable(miId, stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue())
+    }
 
-    Scaffold(topBar = { AppHeader(titulo = "Equipo", subtitulo = "Funcionarios y conversación interna") }) { padding ->
+    Scaffold(
+        modifier = Modifier.imePadding(),
+        topBar = { AppHeader(titulo = "Equipo", subtitulo = "Funcionarios y conversación interna") },
+        bottomBar = {
+            if (!directorio) {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = texto,
+                        onValueChange = {
+                            texto = it.copy(text = it.text.take(MensajeEquipo.MAX_TEXTO))
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = { Text("Mensaje al equipo") },
+                        maxLines = 3
+                    )
+                    IconButton(
+                        enabled = texto.text.isNotBlank() && !accion.ejecutando,
+                        onClick = {
+                            val enviado = texto.text
+                            viewModel.enviar(enviado) {
+                                if (texto.text == enviado) texto = TextFieldValue()
+                            }
+                        }
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "Enviar mensaje")
+                    }
+                }
+            }
+        }
+    ) { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).imePadding().padding(horizontal = 16.dp),
+            Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-                    Text(if (compartido) "Grupo compartido de prueba" else "Equipo en este dispositivo",
-                        style = MaterialTheme.typography.titleMedium)
-                    val estado = when {
-                        !compartido -> "El chat y la presencia local se ven en esta instalación."
-                        remoto.sinConexion -> "Sin conexión al grupo. Presencia sin confirmar."
-                        grupo == null -> "Conectando al grupo…"
-                        else -> {
-                            val enLinea = grupo.miembros.count { it.enLinea }
-                            val desconectados = grupo.miembros.size - enLinea
-                            val estadoDesconexion = if (desconectados == 1) "desconectado" else "desconectados"
-                            "$enLinea en línea · $desconectados $estadoDesconexion"
+            if (!WindowInsets.isImeVisible) {
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+                        Text(if (compartido) "Grupo compartido de prueba" else "Equipo en este dispositivo",
+                            style = MaterialTheme.typography.titleMedium)
+                        val estado = when {
+                            !compartido -> "El chat y la presencia local se ven en esta instalación."
+                            remoto.sinConexion -> "Sin conexión al grupo. Presencia sin confirmar."
+                            grupo == null -> "Conectando al grupo…"
+                            else -> {
+                                val enLinea = grupo.miembros.count { it.enLinea }
+                                val desconectados = grupo.miembros.size - enLinea
+                                val estadoDesconexion = if (desconectados == 1) "desconectado" else "desconectados"
+                                "$enLinea en línea · $desconectados $estadoDesconexion"
+                            }
                         }
+                        Text(estado, style = MaterialTheme.typography.bodySmall)
+                        if (compartido) {
+                            TextButton(onClick = { viewModel.limpiarError(); salir = true }) { Text("Salir del grupo compartido") }
+                        } else if (viewModel.servicioConfigurado) {
+                            TextButton(onClick = { viewModel.limpiarError(); invitar = true }) { Text("Unirse a grupo compartido") }
+                        }
+                        TextButton(onClick = onConfigurarServidor) { Text("Configurar servidor") }
                     }
-                    Text(estado, style = MaterialTheme.typography.bodySmall)
-                    if (compartido) {
-                        TextButton(onClick = { viewModel.limpiarError(); salir = true }) { Text("Salir del grupo compartido") }
-                    } else if (viewModel.servicioConfigurado) {
-                        TextButton(onClick = { viewModel.limpiarError(); invitar = true }) { Text("Unirse a grupo compartido") }
-                    }
-                    TextButton(onClick = onConfigurarServidor) { Text("Configurar servidor") }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -120,24 +168,6 @@ fun EquipoScreen(viewModel: EquipoViewModel, onConfigurarServidor: () -> Unit) {
                     }
                     if (grupo != null && mensajes.isEmpty()) item {
                         Text("Todavía no hay mensajes.", style = MaterialTheme.typography.bodyMedium)
-                    }
-                }
-                Row(
-                    Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        texto, { texto = it.take(MensajeEquipo.MAX_TEXTO) },
-                        modifier = Modifier.weight(1f),
-                        enabled = !accion.ejecutando,
-                        label = { Text("Mensaje al equipo") },
-                        maxLines = 3
-                    )
-                    IconButton(
-                        enabled = texto.isNotBlank() && !accion.ejecutando,
-                        onClick = { viewModel.enviar(texto) { texto = "" } }
-                    ) {
-                        Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = "Enviar mensaje")
                     }
                 }
             }

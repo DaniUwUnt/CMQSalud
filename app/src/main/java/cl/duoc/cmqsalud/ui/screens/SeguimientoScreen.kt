@@ -45,7 +45,7 @@ fun SeguimientoScreen(
 ) {
     val datos by authViewModel.solicitudesDatos.collectAsStateWithLifecycle(initialValue = emptyList())
     val seguimiento by documentos.seguimiento.collectAsStateWithLifecycle(initialValue = emptyList())
-    val iniciales by documentos.resultadosIniciales.collectAsStateWithLifecycle(initialValue = emptyList())
+    val decisiones by documentos.decisionesDocumento.collectAsStateWithLifecycle(initialValue = emptyList())
     val autenticacion by authViewModel.estado.collectAsStateWithLifecycle()
     var revisar by remember { mutableStateOf<SolicitudDatosPersonales?>(null) }
     val revisorDatos = usuario.rol == RolDemo.RECURSOS_HUMANOS && usuario.accesoSensible
@@ -74,10 +74,10 @@ fun SeguimientoScreen(
                     }
                 }
             }
-            if (iniciales.isNotEmpty()) item {
-                Text("Revisiones de documentos nuevos", style = MaterialTheme.typography.titleLarge)
+            if (decisiones.isNotEmpty()) item {
+                Text("Decisiones del documento", style = MaterialTheme.typography.titleLarge)
             }
-            items(iniciales, key = { "inicial_${it.id}" }) { documento ->
+            items(decisiones, key = { "decision_${it.id}" }) { documento ->
                 Card(onClick = { onDocumento(documento.id) }, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(documento.nombre, style = MaterialTheme.typography.titleMedium)

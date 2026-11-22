@@ -15,6 +15,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
 
+data class DocumentoEnPapelera(val documento: Documento, val admiteBorradoDefinitivo: Boolean)
+
 class DocumentoRepository(
     private val database: CMQDatabase,
     private val auth: AuthRepository,
@@ -61,19 +63,26 @@ class DocumentoRepository(
         }
     }
 
-    fun observarResultadosIniciales() = combine(dao.observarTodos(), dao.observarCambios(), auth.cambios) { docs, cambios, _ ->
+    fun observarDecisionesDocumento() = combine(dao.observarTodos(), dao.observarCambios(), auth.cambios) { docs, cambios, _ ->
         val usuario = auth.sesionActual() ?: return@combine emptyList()
-        val versionesAprobadas = cambios.filter { it.estado == ReglasRevision.APROBADO }.map { it.documentoId }.toSet()
+        // Al publicar una corrección, ambos registros reciben la misma fecha de revisión.
+        val publicaciones = cambios.filter { it.estado == ReglasRevision.APROBADO }
+            .map { it.documentoId to it.fechaRevision }.toSet()
         docs.filter {
             (it.creadoPorId == usuario.id || it.titularId == usuario.id) &&
                 it.fechaRevision != null && it.estado != ReglasRevision.PENDIENTE &&
-                it.id !in versionesAprobadas && acceso(usuario, it) == Acceso.COMPLETO
+                (it.id to it.fechaRevision) !in publicaciones && acceso(usuario, it) == Acceso.COMPLETO
         }
     }
 
-    fun observarPapelera() = combine(dao.observarEliminados(), auth.cambios) { documentos, _ ->
+    fun observarPapelera() = combine(dao.observarEliminados(), dao.observarCambios(), auth.cambios) { documentos, cambios, _ ->
         val usuario = auth.sesionActual()?.takeIf { it.rol == RolDemo.RECURSOS_HUMANOS } ?: return@combine emptyList()
-        documentos.filter { acceso(usuario, it) == Acceso.COMPLETO }
+        val conHistorialDeCambios = cambios.mapTo(mutableSetOf(), CambioDocumento::documentoId)
+        documentos.mapNotNull { documento ->
+            visible(usuario, documento)?.let {
+                DocumentoEnPapelera(it, PapeleraRetencion.admiteBorradoDefinitivo(it, it.id in conHistorialDeCambios))
+            }
+        }
     }
 
     fun observarAuditoriaGlobal() = combine(dao.observarAuditoriaGlobal(), auth.cambios) { eventos, _ ->
@@ -256,12 +265,38 @@ class DocumentoRepository(
             true
         }
 
+    suspend fun rectificarDecision(
+        id: Int, estadoVisto: String, fechaModificacionVista: Long, observacion: String
+    ): Boolean = database.withTransaction {
+        val responsable = actor()
+        val anterior = dao.buscarPorId(id) ?: return@withTransaction false
+        if (anterior.deletedAt != null) return@withTransaction false
+        check(AlcanceDocumental.puedeRevisar(responsable, anterior, titular(anterior))) {
+            "Tu perfil no puede rectificar esta decisión."
+        }
+        check(anterior.estado == estadoVisto && anterior.fechaModificacion == fechaModificacionVista) {
+            "El documento cambió. Vuelve a revisar la decisión vigente."
+        }
+        check(dao.cambioPendiente(id) == null) { "Resuelve la corrección pendiente antes de rectificar la decisión." }
+        val nuevoEstado = ReglasRevision.estadoOpuesto(anterior.estado) ?: return@withTransaction false
+        val motivo = observacion.trim()
+        check(motivo.isNotBlank()) { "Indica el motivo de la rectificación." }
+        ReglasRevision.errorRevision(nuevoEstado, motivo)?.let { error(it) }
+        val fecha = maxOf(System.currentTimeMillis(), anterior.fechaModificacion + 1, (anterior.fechaRevision ?: 0L) + 1)
+        check(dao.actualizar(anterior.copy(
+            estado = nuevoEstado, observacionRevision = motivo, revisadoPor = responsable.nombre,
+            fechaRevision = fecha, fechaModificacion = fecha
+        )) == 1)
+        evento(anterior, responsable, "RECTIFICACIÓN", "${anterior.estado} → $nuevoEstado. Motivo: $motivo")
+        true
+    }
+
     suspend fun eliminar(documento: Documento) = database.withTransaction {
         val responsable = actor()
         val anterior = dao.buscarPorId(documento.id) ?: error("Documento no encontrado.")
-        check(AlcanceDocumental.puedeRetirar(responsable, anterior, titular(anterior)) &&
-            anterior.deletedAt == null && dao.contarCambios(anterior.id) == 0
-        ) { "Solo RR. HH. puede retirar documentos pendientes sin historial de cambios." }
+        check(AlcanceDocumental.puedeRetirar(responsable, anterior, titular(anterior)) && anterior.deletedAt == null) {
+            "Solo RR. HH. puede retirar documentos activos dentro de su ámbito."
+        }
         check(dao.actualizar(anterior.copy(deletedAt = System.currentTimeMillis())) == 1)
         evento(anterior, responsable, "ELIMINACIÓN", "Movido a la papelera de recuperación")
     }
@@ -269,10 +304,10 @@ class DocumentoRepository(
     suspend fun restaurar(id: Int): Boolean = database.withTransaction {
         val responsable = actor()
         val anterior = dao.buscarPorId(id) ?: return@withTransaction false
-        check(responsable.rol == RolDemo.RECURSOS_HUMANOS && acceso(responsable, anterior) == Acceso.COMPLETO)
+        check(AlcanceDocumental.puedeRetirar(responsable, anterior, titular(anterior)))
         if (anterior.deletedAt == null) return@withTransaction false
-        if (PapeleraRetencion.vencido(anterior.deletedAt) && anterior.estado == ReglasRevision.PENDIENTE &&
-            dao.contarCambios(id) == 0
+        if (PapeleraRetencion.vencido(anterior.deletedAt) &&
+            PapeleraRetencion.admiteBorradoDefinitivo(anterior, dao.contarCambios(id) > 0)
         ) return@withTransaction false
         check(dao.actualizar(anterior.copy(deletedAt = null)) == 1)
         evento(anterior, responsable, "RESTAURACIÓN", "Documento recuperado desde la papelera")
@@ -283,7 +318,7 @@ class DocumentoRepository(
         val anterior = database.withTransaction {
             val responsable = actor()
             val documento = dao.buscarPorId(id) ?: return@withTransaction null
-            check(responsable.rol == RolDemo.RECURSOS_HUMANOS && acceso(responsable, documento) == Acceso.COMPLETO)
+            check(AlcanceDocumental.puedeRetirar(responsable, documento, titular(documento)))
             if (dao.eliminarDefinitivamente(id) != 1) return@withTransaction null
             evento(documento, responsable, "PURGA MANUAL", "Eliminación definitiva desde papelera")
             documento

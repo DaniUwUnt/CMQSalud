@@ -21,7 +21,7 @@ class DocumentoViewModel(private val repository: DocumentoRepository) : ViewMode
 
     val documentos = repository.observarTodos()
     val seguimiento = repository.observarSeguimiento()
-    val resultadosIniciales = repository.observarResultadosIniciales()
+    val decisionesDocumento = repository.observarDecisionesDocumento()
     val titularesDeCarga get() = repository.titularesDeCarga()
     val tiposDeCarga get() = repository.tiposDeCarga()
     fun puedeSolicitar(documento: Documento) = repository.puedeSolicitar(documento)
@@ -144,6 +144,18 @@ class DocumentoViewModel(private val repository: DocumentoRepository) : ViewMode
     }
 
     fun documentoPorId(id: Int) = repository.observarPorId(id)
+    fun rectificarDecision(documento: Documento, observacion: String, onResultado: (String?) -> Unit) {
+        viewModelScope.launch {
+            val resultado = runCatching {
+                repository.rectificarDecision(documento.id, documento.estado, documento.fechaModificacion, observacion)
+            }
+            onResultado(resultado.fold(
+                onSuccess = { if (it) null else "La decisión ya no está disponible para rectificar." },
+                onFailure = { it.message ?: "No se pudo rectificar la decisión." }
+            ))
+        }
+    }
+
     fun historialPorDocumento(id: Int) = repository.observarHistorial(id)
     fun cambiosPorDocumento(id: Int) = repository.observarCambios(id)
     val historialGlobal = repository.observarAuditoriaGlobal()

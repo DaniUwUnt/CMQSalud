@@ -341,7 +341,7 @@ class AuthRepository(context: Context) {
     @Synchronized
     fun iniciarSesionRecordada(id: String, clave: String): String? {
         val cuenta = id.takeIf { it == biometria.cuenta() }?.let(::cuentaPorId)
-            ?: return "Esta cuenta ya no está recordada. Elige Usar otra cuenta."
+            ?: return "El acceso rápido se desactivó. Ingresa con tu correo y contraseña."
         return autenticar(cuenta, clave, "La contraseña no es correcta.")
     }
 

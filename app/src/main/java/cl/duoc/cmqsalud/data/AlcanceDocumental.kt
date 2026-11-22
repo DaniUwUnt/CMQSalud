@@ -1,7 +1,6 @@
 package cl.duoc.cmqsalud.data
 
 import cl.duoc.cmqsalud.model.Documento
-import cl.duoc.cmqsalud.model.ReglasRevision
 import cl.duoc.cmqsalud.model.TipoDocumental
 
 /** Reglas del piloto para los ámbitos descritos en Respuestas MVP. */
@@ -57,6 +56,5 @@ object AlcanceDocumental {
                 (usuario.rol == RolDemo.JEFATURA && documento.tipo == PERMISO))
 
     fun puedeRetirar(usuario: UsuarioDemo, documento: Documento, titular: UsuarioDemo?) =
-        usuario.rol == RolDemo.RECURSOS_HUMANOS && documento.estado == ReglasRevision.PENDIENTE &&
-            acceso(usuario, documento, titular) == Acceso.COMPLETO
+        usuario.rol == RolDemo.RECURSOS_HUMANOS && acceso(usuario, documento, titular) == Acceso.COMPLETO
 }

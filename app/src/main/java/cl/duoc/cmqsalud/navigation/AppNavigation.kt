@@ -1,6 +1,9 @@
 package cl.duoc.cmqsalud.navigation
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material.icons.Icons
@@ -71,6 +74,7 @@ object Routes {
     fun editar(id: Int, reenvio: Long?) = "editar/$id?reenvio=${reenvio ?: -1L}"
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppNavigation(
     navController: NavHostController,
@@ -94,6 +98,7 @@ fun AppNavigation(
     val rolUsuario = usuario.rol
     val cargaPermitida = AlcanceDocumental.tiposDeCarga(usuario).isNotEmpty()
     val rutasPrincipales = setOf(Routes.HOME, Routes.DOCUMENTOS, Routes.REGISTRO, Routes.EQUIPO, Routes.PERFIL)
+    val redactandoEnEquipo = rutaActual == Routes.EQUIPO && WindowInsets.isImeVisible
 
     fun irPestana(destino: String) {
         if (destino == Routes.REGISTRO && rutaActual != Routes.REGISTRO) viewModel.prepararNuevoRegistro()
@@ -122,7 +127,7 @@ fun AppNavigation(
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            if (rutaActual in rutasPrincipales) {
+            if (rutaActual in rutasPrincipales && !redactandoEnEquipo) {
                 NavigationBar {
                     val tabs = buildList {
                         add(Triple(Routes.HOME, "Inicio", Icons.Outlined.Home))
@@ -152,7 +157,7 @@ fun AppNavigation(
         NavHost(
             navController = navController,
             startDestination = Routes.HOME,
-            modifier = Modifier.padding(innerPadding)
+            modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding)
         ) {
             composable(Routes.HOME) {
                 val sesion by authViewModel.estado.collectAsStateWithLifecycle()
@@ -162,10 +167,10 @@ fun AppNavigation(
                 val leidos by authViewModel.lecturaAvisos.collectAsStateWithLifecycle(initialValue = 0L)
                 val datos by authViewModel.solicitudesDatos.collectAsStateWithLifecycle(initialValue = emptyList())
                 val seguimiento by viewModel.seguimiento.collectAsStateWithLifecycle(initialValue = emptyList())
-                val iniciales by viewModel.resultadosIniciales.collectAsStateWithLifecycle(initialValue = emptyList())
+                val decisiones by viewModel.decisionesDocumento.collectAsStateWithLifecycle(initialValue = emptyList())
                 val nuevos = datos.count { it.titularId == usuario.id && it.fechaRevision > leidos } +
                     seguimiento.count { it.cambio.solicitanteId == usuario.id && (it.cambio.fechaRevision ?: 0L) > leidos } +
-                    iniciales.count { (it.fechaRevision ?: 0L) > leidos }
+                    decisiones.count { (it.fechaRevision ?: 0L) > leidos }
                 HomeScreen(
                     viewModel = viewModel,
                     nombreUsuario = usuario.nombre,

@@ -80,6 +80,11 @@ fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapi
         clave = ""
         viewModel.cambiarModoIngreso(it)
     }
+    val olvidarAccesoRapido: () -> Unit = {
+        correo = ""
+        clave = ""
+        viewModel.quitarBiometria()
+    }
     AuthScaffold(
         titulo = cuentaRecordada?.let { "Hola, ${it.nombre}" } ?: "Bienvenido/a",
         subtitulo = if (cuentaRecordada != null) "Ingresa tu contraseña para continuar."
@@ -98,10 +103,7 @@ fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapi
                         enabled = !estado.procesando, modifier = Modifier.fillMaxWidth()) {
                         Text("Usar contraseña")
                     }
-                    TextButton(onClick = { cambiarModo(ModoIngreso.OTRA_CUENTA) }, enabled = !estado.procesando) {
-                        Text("Usar otra cuenta")
-                    }
-                    TextButton(onClick = viewModel::quitarBiometria, enabled = !estado.procesando) {
+                    TextButton(onClick = olvidarAccesoRapido, enabled = !estado.procesando) {
                         Text("Olvidar acceso rápido")
                     }
                 }
@@ -144,11 +146,9 @@ fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapi
                 if (estado.procesando) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
                 else Text("Iniciar sesión")
             }
-            if (cuenta != null) {
-                if (cuentaRecordada != null) {
-                    TextButton(enabled = !estado.procesando, onClick = { cambiarModo(ModoIngreso.OTRA_CUENTA) }) {
-                        Text("Usar otra cuenta")
-                    }
+            if (cuentaRecordada != null) {
+                TextButton(enabled = !estado.procesando, onClick = olvidarAccesoRapido) {
+                    Text("Olvidar acceso rápido")
                 }
                 TextButton(enabled = !estado.procesando, onClick = { cambiarModo(ModoIngreso.RAPIDO) }) {
                     Text("Volver al acceso rápido")
@@ -310,6 +310,7 @@ fun CamposPermisos(permiso: PermisosCuenta, error: String? = null, onCambio: (Pe
     }
     CampoAcceso(permiso.cargo, { onCambio(permiso.copy(cargo = it.take(80))) }, "Cargo (opcional)", null)
     SelectorUbicacion(permiso.contrato.etiqueta, "Contrato", ContratoDemo.entries.map { it.etiqueta }, null,
+        buscable = false,
         onSeleccion = { etiqueta -> onCambio(permiso.copy(contrato = ContratoDemo.entries.first { it.etiqueta == etiqueta })) })
     if (permiso.rol.admiteDatosSensibles()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -394,6 +395,7 @@ fun SelectorUbicacion(
     opciones: List<String>,
     error: String?,
     habilitado: Boolean = true,
+    buscable: Boolean = true,
     onSeleccion: (String) -> Unit
 ) {
     var abierto by rememberSaveable { mutableStateOf(false) }
@@ -413,13 +415,15 @@ fun SelectorUbicacion(
             title = { Text("Seleccionar $titulo") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = busqueda,
-                        onValueChange = { busqueda = it },
-                        label = { Text("Buscar") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    if (buscable) {
+                        OutlinedTextField(
+                            value = busqueda,
+                            onValueChange = { busqueda = it },
+                            label = { Text("Buscar") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     val visibles = opciones.filter { it.contains(busqueda.trim(), ignoreCase = true) }
                     LazyColumn(modifier = Modifier.heightIn(max = 370.dp)) {
                         items(visibles, key = { it }) { opcion ->

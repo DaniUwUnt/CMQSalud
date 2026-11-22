@@ -20,6 +20,7 @@ import cl.duoc.cmqsalud.data.ContratoDemo
 import cl.duoc.cmqsalud.data.DatosRegistroUsuario
 import cl.duoc.cmqsalud.data.DocumentoRepository
 import cl.duoc.cmqsalud.data.EquipoRepository
+import cl.duoc.cmqsalud.data.PapeleraRetencion
 import cl.duoc.cmqsalud.data.remote.EnvioEquipo
 import cl.duoc.cmqsalud.data.RolDemo
 import cl.duoc.cmqsalud.data.urisAdjuntasReferenciadas
@@ -27,6 +28,7 @@ import cl.duoc.cmqsalud.model.AdjuntoDocumento
 import cl.duoc.cmqsalud.model.ContrasenaRegistro
 import cl.duoc.cmqsalud.model.Documento
 import cl.duoc.cmqsalud.model.ReglasRevision
+import cl.duoc.cmqsalud.model.contenido
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -228,6 +230,115 @@ class Hito2InstrumentedTest {
         assertEquals("Contrato original", repo.observarCambios(id).first().first().anterior.nombre)
         assertEquals(setOf(ReglasRevision.APROBADO, ReglasRevision.RECHAZADO),
             repo.observarCambios(id).first().map { it.estado }.toSet())
+    }
+
+    @Test
+    fun recursosHumanosRectificaYRetiraUnaVersionPublicadaSinPerderHistorial() = enMemoria { auth, db, archivos ->
+        crearCuentas(auth)
+        val repo = DocumentoRepository(db, auth, archivos)
+        val dao = db.documentoDao()
+        ingresar(auth, GESTION)
+        val marta = auth.titularesDisponibles().single { it.correo == MARTA }
+        assertEquals(listOf("Contrato", "Anexo laboral", "Certificado", "Permiso"), repo.tiposDeCarga())
+        val id = repo.guardar(documento("Anexo de ensayo", "Anexo laboral", marta.id)).toInt()
+        ingresar(auth, RRHH)
+        assertTrue(repo.revisar(id, null, ReglasRevision.APROBADO, ""))
+
+        ingresar(auth, GESTION)
+        val inicial = requireNotNull(repo.observarPorId(id).first())
+        assertTrue(repo.actualizar(inicial.copy(nombre = "Anexo de ensayo corregido")))
+        val pendiente = requireNotNull(dao.cambioPendiente(id))
+        ingresar(auth, RRHH)
+        assertTrue(runCatching {
+            repo.rectificarDecision(id, inicial.estado, inicial.fechaModificacion, "Hay una propuesta en curso")
+        }.isFailure)
+        assertTrue(repo.revisar(id, pendiente.id, ReglasRevision.APROBADO, ""))
+        val aprobado = requireNotNull(dao.buscarPorId(id))
+
+        ingresar(auth, GESTION)
+        assertTrue(repo.observarDecisionesDocumento().first().isEmpty())
+        assertTrue(runCatching { repo.eliminar(aprobado) }.isFailure)
+        assertTrue(runCatching {
+            repo.rectificarDecision(id, aprobado.estado, aprobado.fechaModificacion, "Decisión de ensayo")
+        }.isFailure)
+        ingresar(auth, JEFATURA)
+        assertFalse(repo.puedeRevisar(aprobado))
+        assertTrue(runCatching {
+            repo.rectificarDecision(id, aprobado.estado, aprobado.fechaModificacion, "Fuera de competencia")
+        }.isFailure)
+
+        ingresar(auth, RRHH)
+        assertTrue(runCatching {
+            repo.rectificarDecision(id, aprobado.estado, aprobado.fechaModificacion, "  ")
+        }.isFailure)
+        assertTrue(repo.rectificarDecision(id, aprobado.estado, aprobado.fechaModificacion, "Aprobación por error"))
+        val rechazado = requireNotNull(dao.buscarPorId(id))
+        assertEquals(ReglasRevision.RECHAZADO, rechazado.estado)
+        assertEquals("Aprobación por error", rechazado.observacionRevision)
+        assertEquals(aprobado.contenido(), rechazado.contenido())
+        assertEquals(ReglasRevision.APROBADO, dao.buscarCambio(pendiente.id)?.estado)
+        ingresar(auth, GESTION)
+        assertEquals(rechazado, repo.observarDecisionesDocumento().first().single())
+        ingresar(auth, RRHH)
+        assertTrue(repo.rectificarDecision(id, rechazado.estado, rechazado.fechaModificacion, "Respaldo confirmado"))
+        val rectificado = requireNotNull(dao.buscarPorId(id))
+        assertEquals(ReglasRevision.APROBADO, rectificado.estado)
+        assertTrue(runCatching {
+            repo.rectificarDecision(id, aprobado.estado, aprobado.fechaModificacion, "Vista desactualizada")
+        }.isFailure)
+        val decisiones = dao.observarHistorial(id).first().filter { it.accion == "RECTIFICACIÓN" }
+        assertEquals(2, decisiones.size)
+        assertTrue(decisiones.any { it.descripcion.contains("Aprobado → Rechazado") && it.descripcion.contains("Aprobación por error") })
+        assertTrue(decisiones.any { it.descripcion.contains("Rechazado → Aprobado") && it.actorCorreo == RRHH })
+
+        repo.eliminar(rectificado)
+        assertNull(repo.observarPorId(id).first())
+        val papelera = repo.observarPapelera().first().single()
+        assertEquals(ReglasRevision.APROBADO, papelera.documento.estado)
+        assertFalse(papelera.admiteBorradoDefinitivo)
+        assertFalse(repo.borrarDefinitivamente(id))
+        assertTrue(dao.buscarExpirados(PapeleraRetencion.venceEn(requireNotNull(papelera.documento.deletedAt))).isEmpty())
+        assertTrue(repo.restaurar(id))
+        assertEquals(rectificado, dao.buscarPorId(id))
+        assertEquals(ReglasRevision.APROBADO, dao.buscarCambio(pendiente.id)?.estado)
+        assertTrue(repo.observarHistorial(id).first().map { it.accion }
+            .containsAll(listOf("ELIMINACIÓN", "RESTAURACIÓN")))
+    }
+
+    @Test
+    fun jefaturaRectificaPermisosDeSuUnidadYRecursosHumanosGestionaPapelera() = enMemoria { auth, db, archivos ->
+        crearCuentas(auth)
+        val repo = DocumentoRepository(db, auth, archivos)
+        val dao = db.documentoDao()
+        ingresar(auth, MARTA)
+        assertEquals(listOf("Permiso"), repo.tiposDeCarga())
+        val marta = requireNotNull(auth.sesionActual())
+        val id = repo.guardar(documento("Permiso de su unidad", "Permiso", marta.id)).toInt()
+        ingresar(auth, DIEGO)
+        val diego = requireNotNull(auth.sesionActual())
+        val otraUnidad = repo.guardar(documento("Permiso de otra unidad", "Permiso", diego.id)).toInt()
+        ingresar(auth, RRHH)
+        assertTrue(repo.revisar(otraUnidad, null, ReglasRevision.APROBADO, ""))
+
+        ingresar(auth, JEFATURA)
+        assertTrue(repo.revisar(id, null, ReglasRevision.APROBADO, ""))
+        val aprobado = requireNotNull(dao.buscarPorId(id))
+        assertFalse(repo.puedeSolicitar(aprobado))
+        assertTrue(repo.rectificarDecision(id, aprobado.estado, aprobado.fechaModificacion, "Fecha incorrecta"))
+        val rechazado = requireNotNull(dao.buscarPorId(id))
+        assertEquals(ReglasRevision.RECHAZADO, rechazado.estado)
+        assertTrue(runCatching { repo.eliminar(rechazado) }.isFailure)
+
+        val ajeno = requireNotNull(dao.buscarPorId(otraUnidad))
+        assertNull(repo.observarPorId(ajeno.id).first())
+        assertTrue(runCatching {
+            repo.rectificarDecision(ajeno.id, ajeno.estado, ajeno.fechaModificacion, "Otro equipo")
+        }.isFailure)
+
+        ingresar(auth, RRHH)
+        repo.eliminar(rechazado)
+        assertTrue(repo.restaurar(id))
+        assertEquals(rechazado, dao.buscarPorId(id))
     }
 
     @Test
