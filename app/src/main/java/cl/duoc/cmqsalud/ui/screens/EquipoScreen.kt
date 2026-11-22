@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material3.AlertDialog
@@ -35,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -75,6 +77,7 @@ fun EquipoScreen(viewModel: EquipoViewModel, onConfigurarServidor: () -> Unit) {
     var texto by rememberSaveable(miId, stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue())
     }
+    var mensajeEnviado by remember(miId) { mutableStateOf<String?>(null) }
 
     Scaffold(
         modifier = Modifier.imePadding(),
@@ -100,7 +103,8 @@ fun EquipoScreen(viewModel: EquipoViewModel, onConfigurarServidor: () -> Unit) {
                         enabled = texto.text.isNotBlank() && !accion.ejecutando,
                         onClick = {
                             val enviado = texto.text
-                            viewModel.enviar(enviado) {
+                            viewModel.enviar(enviado) { id ->
+                                mensajeEnviado = id
                                 if (texto.text == enviado) texto = TextFieldValue()
                             }
                         }
@@ -161,7 +165,17 @@ fun EquipoScreen(viewModel: EquipoViewModel, onConfigurarServidor: () -> Unit) {
             } else {
                 val mensajes = grupo?.mensajes.orEmpty()
                 val integrantes = remember(grupo) { grupo?.miembros.orEmpty().associateBy { it.id } }
+                val historial = rememberLazyListState()
+                val indiceEnviado = mensajes.indexOfFirst { it.id == mensajeEnviado && it.autorId == miId }
+                // Espera a que la lista local o compartida incluya el mensaje confirmado.
+                LaunchedEffect(mensajeEnviado, indiceEnviado) {
+                    if (indiceEnviado >= 0) {
+                        historial.requestScrollToItem(indiceEnviado)
+                        mensajeEnviado = null
+                    }
+                }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), reverseLayout = true,
+                    state = historial,
                     verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)) {
                     items(mensajes, key = { "${it.autorId}/${it.id}" }) { mensaje ->
                         BurbujaMensaje(mensaje, mensaje.autorId == miId, integrantes[mensaje.autorId])

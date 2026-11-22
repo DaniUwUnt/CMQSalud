@@ -98,7 +98,7 @@ class EquipoViewModel(
         alUnirse()
     }
 
-    fun enviar(texto: String, alEnviar: () -> Unit) = actuar {
+    fun enviar(texto: String, alEnviar: (String) -> Unit) = actuar {
         val contenido = requireNotNull(MensajeEquipo.normalizar(texto)) { "Escribe un mensaje de hasta 500 caracteres." }
         val envio = pendiente?.takeIf { it.texto == contenido }
             ?: EnvioEquipo(UUID.randomUUID().toString(), contenido).also { pendiente = it }
@@ -110,7 +110,7 @@ class EquipoViewModel(
             _compartido.value = EstadoGrupoCompartido(registro.id, grupo)
         }
         pendiente = null
-        alEnviar()
+        alEnviar(envio.id)
     }
 
     fun salir(alSalir: () -> Unit) = actuar {
