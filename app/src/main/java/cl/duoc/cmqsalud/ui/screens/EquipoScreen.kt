@@ -20,8 +20,11 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Send
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -36,7 +39,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -45,6 +51,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -52,6 +59,7 @@ import cl.duoc.cmqsalud.data.remote.GrupoEquipo
 import cl.duoc.cmqsalud.data.RolDemo
 import cl.duoc.cmqsalud.model.MensajeEquipo
 import cl.duoc.cmqsalud.model.MiembroEquipo
+import cl.duoc.cmqsalud.notificaciones.claveChat
 import cl.duoc.cmqsalud.ui.components.AppHeader
 import cl.duoc.cmqsalud.ui.components.AvatarPerfil
 import cl.duoc.cmqsalud.viewmodel.EquipoViewModel
@@ -67,6 +75,7 @@ fun EquipoScreen(viewModel: EquipoViewModel, onConfigurarServidor: () -> Unit) {
     val local by viewModel.grupoLocal.collectAsStateWithLifecycle(GrupoEquipo(emptyList(), emptyList()))
     val remoto by viewModel.compartido.collectAsStateWithLifecycle()
     val accion by viewModel.accion.collectAsStateWithLifecycle()
+    val abrirChat by viewModel.abrirChatSolicitado.collectAsStateWithLifecycle()
     val miembroId = remoto.miembroId
     val compartido = miembroId != null
     val grupo = if (compartido) remoto.grupo else local
@@ -78,10 +87,36 @@ fun EquipoScreen(viewModel: EquipoViewModel, onConfigurarServidor: () -> Unit) {
         mutableStateOf(TextFieldValue())
     }
     var mensajeEnviado by remember(miId) { mutableStateOf<String?>(null) }
+    var grupoExpandido by rememberSaveable { mutableStateOf(false) }
+    var abrirAlFinal by remember(miId) { mutableStateOf(false) }
+    val tecladoVisible = WindowInsets.isImeVisible
+
+    DisposableEffect(viewModel, directorio) {
+        viewModel.mostrarChat(!directorio)
+        onDispose { viewModel.mostrarChat(false) }
+    }
+    LaunchedEffect(abrirChat) {
+        if (abrirChat) {
+            directorio = false
+            abrirAlFinal = true
+            viewModel.consumirAperturaChat()
+        }
+    }
 
     Scaffold(
         modifier = Modifier.imePadding(),
-        topBar = { AppHeader(titulo = "Equipo", subtitulo = "Funcionarios y conversación interna") },
+        topBar = {
+            AppHeader(titulo = "Equipo", subtitulo = "Funcionarios y conversación interna") {
+                if (!tecladoVisible) {
+                    IconButton(onClick = { grupoExpandido = !grupoExpandido }) {
+                        Icon(
+                            if (grupoExpandido) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            contentDescription = if (grupoExpandido) "Ocultar opciones del grupo" else "Mostrar opciones del grupo"
+                        )
+                    }
+                }
+            }
+        },
         bottomBar = {
             if (!directorio) {
                 Row(
@@ -97,6 +132,7 @@ fun EquipoScreen(viewModel: EquipoViewModel, onConfigurarServidor: () -> Unit) {
                         },
                         modifier = Modifier.weight(1f),
                         label = { Text("Mensaje al equipo") },
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                         maxLines = 3
                     )
                     IconButton(
@@ -119,7 +155,7 @@ fun EquipoScreen(viewModel: EquipoViewModel, onConfigurarServidor: () -> Unit) {
             Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (!WindowInsets.isImeVisible) {
+            if (grupoExpandido && !tecladoVisible) {
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
                         Text(if (compartido) "Grupo compartido de prueba" else "Equipo en este dispositivo",
@@ -166,23 +202,54 @@ fun EquipoScreen(viewModel: EquipoViewModel, onConfigurarServidor: () -> Unit) {
                 val mensajes = grupo?.mensajes.orEmpty()
                 val integrantes = remember(grupo) { grupo?.miembros.orEmpty().associateBy { it.id } }
                 val historial = rememberLazyListState()
-                val indiceEnviado = mensajes.indexOfFirst { it.id == mensajeEnviado && it.autorId == miId }
-                // Espera a que la lista local o compartida incluya el mensaje confirmado.
-                LaunchedEffect(mensajeEnviado, indiceEnviado) {
-                    if (indiceEnviado >= 0) {
-                        historial.requestScrollToItem(indiceEnviado)
-                        mensajeEnviado = null
+                val alFinal by remember(historial) {
+                    derivedStateOf { historial.firstVisibleItemIndex == 0 && historial.firstVisibleItemScrollOffset == 0 }
+                }
+                val reciente = mensajes.firstOrNull()?.claveChat()
+                var anterior by remember(miId) { mutableStateOf(reciente) }
+                var nuevosMensajes by remember(miId) { mutableStateOf(false) }
+                val indiceEnviado = mensajeEnviado?.let { id ->
+                    mensajes.indexOfFirst { it.id == id && it.autorId == miId }
+                } ?: -1
+                // Solicita la posición antes de que la lista conserve la fila que estaba visible.
+                SideEffect {
+                    when {
+                        indiceEnviado >= 0 -> {
+                            historial.requestScrollToItem(indiceEnviado)
+                            mensajeEnviado = null
+                            nuevosMensajes = false
+                        }
+                        abrirAlFinal && reciente != null -> {
+                            historial.requestScrollToItem(0)
+                            abrirAlFinal = false
+                            nuevosMensajes = false
+                        }
+                        reciente != null && (reciente != anterior || nuevosMensajes) && (tecladoVisible || alFinal) -> {
+                            historial.requestScrollToItem(0)
+                            nuevosMensajes = false
+                        }
+                        reciente != anterior -> nuevosMensajes = reciente != null
                     }
+                    anterior = reciente
                 }
                 LazyColumn(Modifier.weight(1f).fillMaxWidth(), reverseLayout = true,
                     state = historial,
                     verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)) {
-                    items(mensajes, key = { "${it.autorId}/${it.id}" }) { mensaje ->
+                    items(mensajes, key = MensajeEquipo::claveChat) { mensaje ->
                         BurbujaMensaje(mensaje, mensaje.autorId == miId, integrantes[mensaje.autorId])
                     }
                     if (grupo != null && mensajes.isEmpty()) item {
                         Text("Todavía no hay mensajes.", style = MaterialTheme.typography.bodyMedium)
                     }
+                }
+                if (nuevosMensajes && !alFinal && !tecladoVisible) {
+                    TextButton(
+                        onClick = {
+                            historial.requestScrollToItem(0)
+                            nuevosMensajes = false
+                        },
+                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                    ) { Text("Ver mensajes nuevos") }
                 }
             }
         }

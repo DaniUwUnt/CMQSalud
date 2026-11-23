@@ -1,0 +1,95 @@
+package cl.duoc.cmqsalud.notificaciones
+
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ProcessLifecycleOwner
+import cl.duoc.cmqsalud.data.AuthRepository
+import cl.duoc.cmqsalud.data.CMQDatabase
+import cl.duoc.cmqsalud.data.ConfiguracionServidor
+import cl.duoc.cmqsalud.data.EquipoRepository
+import cl.duoc.cmqsalud.data.remote.RetrofitCatalogo
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import retrofit2.HttpException
+
+class AvisosChatService : Service() {
+    private val ambito = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var tarea: Job? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val cuenta = intent?.getStringExtra(AvisosAndroid.EXTRA_CUENTA)
+        val servidor = ConfiguracionServidor(applicationContext).url.value
+        val avisos = AvisosAndroid(this)
+        if (cuenta == null || servidor.isBlank() || !avisos.activos(cuenta) || !avisos.permitidos()) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+
+        ServiceCompat.startForeground(this, AvisosAndroid.AVISO_SERVICIO, avisos.seguimientoChat(cuenta),
+            if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING else 0)
+        tarea?.cancel()
+        tarea = ambito.launch {
+            recibirEnSegundoPlano(cuenta, servidor, avisos)
+            stopSelf(startId)
+        }
+        return START_NOT_STICKY
+    }
+
+    private suspend fun CoroutineScope.recibirEnSegundoPlano(cuenta: String, servidor: String, avisos: AvisosAndroid) {
+        val auth = AuthRepository(applicationContext)
+        val equipo = EquipoRepository(applicationContext, auth, CMQDatabase.getInstance(applicationContext).equipoDao(),
+            RetrofitCatalogo.crearEquipo(servidor), servidor)
+        val cicloApp = ProcessLifecycleOwner.get().lifecycle
+        while (isActive && auth.sesionActual()?.id == cuenta && avisos.activos(cuenta) && avisos.permitidos()) {
+            val vinculo = equipo.leerVinculo(cuenta) ?: return
+            if (!cicloApp.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                try {
+                    val grupo = equipo.consultar(cuenta, vinculo)
+                    if (auth.sesionActual()?.id == cuenta && equipo.leerVinculo(cuenta)?.id == vinculo.id) {
+                        avisos.observarChat(cuenta, vinculo.id, grupo.mensajes, viendoChat = false)
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    if (error is HttpException && error.code() == 401) return
+                    // El siguiente intento retoma la consulta cuando vuelve la conexión.
+                }
+            }
+            delay(5_000L)
+        }
+    }
+
+    override fun onDestroy() {
+        ambito.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        super.onDestroy()
+    }
+
+    companion object {
+        fun iniciar(context: Context, cuenta: String) {
+            val servicio = Intent(context, AvisosChatService::class.java).putExtra(AvisosAndroid.EXTRA_CUENTA, cuenta)
+            // Si la actividad pierde el primer plano en este instante, se reintenta al volver a abrirla.
+            runCatching { ContextCompat.startForegroundService(context, servicio) }
+        }
+
+        fun detener(context: Context) {
+            context.stopService(Intent(context, AvisosChatService::class.java))
+        }
+    }
+}

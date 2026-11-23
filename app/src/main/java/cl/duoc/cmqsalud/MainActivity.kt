@@ -1,5 +1,6 @@
 package cl.duoc.cmqsalud
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.biometric.BiometricManager
@@ -13,8 +14,12 @@ import cl.duoc.cmqsalud.data.CMQDatabase
 import cl.duoc.cmqsalud.data.ConfiguracionServidor
 import cl.duoc.cmqsalud.data.DocumentoRepository
 import cl.duoc.cmqsalud.data.LimpiezaPapelera
+import cl.duoc.cmqsalud.notificaciones.AperturaAviso
+import cl.duoc.cmqsalud.notificaciones.AvisosAndroid
+import cl.duoc.cmqsalud.notificaciones.DestinoAviso
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import cl.duoc.cmqsalud.ui.theme.CMQSaludTheme
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
@@ -23,8 +28,11 @@ import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModelFactory
 
 class MainActivity : FragmentActivity() {
+    private val aperturaAvisos = MutableStateFlow<AperturaAviso?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        recibirAviso(intent)
 
         val database = CMQDatabase.getInstance(applicationContext)
         LimpiezaPapelera.programar(applicationContext)
@@ -58,7 +66,7 @@ class MainActivity : FragmentActivity() {
         setContent {
             CMQSaludTheme {
                 val documentoViewModel: DocumentoViewModel = viewModel(factory = docFactory)
-                CMQSaludApp(documentoViewModel, authViewModel, servidor, database.equipoDao()) { clave ->
+                CMQSaludApp(documentoViewModel, authViewModel, servidor, database.equipoDao(), aperturaAvisos) { clave ->
                     authViewModel.prepararBiometria(clave) { cipher, alta ->
                         val info = BiometricPrompt.PromptInfo.Builder()
                             .setTitle(if (alta) "Activar acceso biométrico" else "Ingresar a CMQ Salud")
@@ -71,5 +79,20 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        recibirAviso(intent)
+    }
+
+    private fun recibirAviso(intent: Intent) {
+        val cuenta = intent.getStringExtra(AvisosAndroid.EXTRA_CUENTA) ?: return
+        val destino = DestinoAviso.entries.firstOrNull { it.name == intent.getStringExtra(AvisosAndroid.EXTRA_DESTINO) }
+            ?: return
+        aperturaAvisos.value = AperturaAviso(cuenta, destino)
+        intent.removeExtra(AvisosAndroid.EXTRA_CUENTA)
+        intent.removeExtra(AvisosAndroid.EXTRA_DESTINO)
     }
 }

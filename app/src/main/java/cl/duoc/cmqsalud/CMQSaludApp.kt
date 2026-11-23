@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.compose.rememberNavController
 import cl.duoc.cmqsalud.data.EquipoRepository
@@ -22,12 +23,18 @@ import cl.duoc.cmqsalud.data.ConfiguracionServidor
 import cl.duoc.cmqsalud.data.remote.RetrofitCatalogo
 import cl.duoc.cmqsalud.navigation.AppNavigation
 import cl.duoc.cmqsalud.navigation.AuthNavigation
+import cl.duoc.cmqsalud.notificaciones.AperturaAviso
+import cl.duoc.cmqsalud.notificaciones.AvisosAndroid
+import cl.duoc.cmqsalud.notificaciones.AvisosChatService
 import cl.duoc.cmqsalud.ui.components.ConfigurarServidorDialog
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
 import cl.duoc.cmqsalud.viewmodel.CatalogoViewModelFactory
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
 import cl.duoc.cmqsalud.viewmodel.EquipoViewModel
 import cl.duoc.cmqsalud.viewmodel.EquipoViewModelFactory
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 
 @Composable
 fun CMQSaludApp(
@@ -35,15 +42,21 @@ fun CMQSaludApp(
     authViewModel: AuthViewModel,
     configuracion: ConfiguracionServidor,
     equipoDao: EquipoDao,
+    aperturaAvisos: MutableStateFlow<AperturaAviso?>,
     onBiometria: (String?) -> Unit
 ) {
     val auth by authViewModel.estado.collectAsStateWithLifecycle()
     val usuario = auth.usuario
+    val contexto = LocalContext.current.applicationContext
+    val avisos = remember(contexto) { AvisosAndroid(contexto) }
     if (usuario == null) {
+        LaunchedEffect(contexto) {
+            AvisosChatService.detener(contexto)
+            avisos.limpiar()
+        }
         AuthNavigation(viewModel = authViewModel, onAccesoRapido = { onBiometria(null) })
     } else key(usuario.id, usuario.rol) {
         val servidor by configuracion.url.collectAsStateWithLifecycle()
-        val contexto = LocalContext.current.applicationContext
         val servicios = remember(servidor) {
             val url = servidor.takeIf(String::isNotBlank)
             val catalogo = CatalogoViewModelFactory(CatalogoRepository(url?.let(RetrofitCatalogo::crearServicio)))
@@ -59,6 +72,43 @@ fun CMQSaludApp(
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { equipo.mantenerPresencia() }
         }
         val navController = rememberNavController()
+        val remoto by equipo.compartido.collectAsStateWithLifecycle()
+        var notificacionesActivas by remember(usuario.id) { mutableStateOf(avisos.activos(usuario.id)) }
+        val usuarioActual by rememberUpdatedState(usuario)
+
+        LaunchedEffect(lifecycle, equipo, usuario.id, notificacionesActivas) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    combine(equipo.compartido, equipo.chatVisible) { estado, visible -> estado to visible }
+                        .collect { (estado, visible) ->
+                            val miembro = estado.miembroId ?: return@collect
+                            val grupo = estado.grupo ?: return@collect
+                            if (authViewModel.repository.sesionActual()?.id == usuario.id) {
+                                avisos.observarChat(usuario.id, miembro, grupo.mensajes, viendoChat = visible)
+                            }
+                        }
+                }
+                if (notificacionesActivas) launch {
+                    combine(viewModel.avisosDocumentales(usuario.id), authViewModel.lecturaAvisos) { documentos, vistos ->
+                        documentos to vistos
+                    }.collect { (documentos, vistos) ->
+                        if (authViewModel.repository.sesionActual() == usuarioActual) {
+                            avisos.observarDocumentos(usuario.id, documentos, vistos)
+                        }
+                    }
+                }
+            }
+        }
+        LaunchedEffect(lifecycle, servidor, usuario.id, remoto.miembroId, notificacionesActivas) {
+            if (remoto.miembroId != null && notificacionesActivas) {
+                lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    if (avisos.permitidos()) AvisosChatService.iniciar(contexto, usuario.id)
+                    else AvisosChatService.detener(contexto)
+                }
+            } else {
+                AvisosChatService.detener(contexto)
+            }
+        }
         var mostrarServidor by rememberSaveable { mutableStateOf(false) }
         AppNavigation(
             navController = navController,
@@ -67,7 +117,13 @@ fun CMQSaludApp(
             authViewModel = authViewModel,
             catalogoFactory = servicios.first,
             equipoViewModel = equipo,
+            aperturaAvisos = aperturaAvisos,
             servidor = servidor,
+            notificacionesActivas = notificacionesActivas,
+            onConfigurarAvisos = { activo ->
+                avisos.configurar(usuario.id, activo)
+                notificacionesActivas = activo
+            },
             onConfigurarServidor = { mostrarServidor = true },
             onActivarBiometria = onBiometria,
             onCerrarSesion = authViewModel::cerrarSesion

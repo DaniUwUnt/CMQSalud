@@ -1,0 +1,137 @@
+package cl.duoc.cmqsalud.notificaciones
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import cl.duoc.cmqsalud.MainActivity
+import cl.duoc.cmqsalud.model.AvisoDocumental
+import cl.duoc.cmqsalud.model.MensajeEquipo
+
+enum class DestinoAviso { EQUIPO, SEGUIMIENTO }
+
+data class AperturaAviso(val cuenta: String, val destino: DestinoAviso)
+
+internal fun MensajeEquipo.claveChat() = "$autorId/$id"
+
+internal fun mensajesEntrantes(
+    mensajes: List<MensajeEquipo>, conocidos: Set<String>?, miembro: String
+): List<MensajeEquipo> = if (conocidos == null) emptyList() else mensajes.filter {
+    it.autorId != miembro && it.claveChat() !in conocidos
+}
+
+class AvisosAndroid(context: Context) {
+    private val app = context.applicationContext
+    private val prefs = app.getSharedPreferences("notificaciones_cmq", Context.MODE_PRIVATE)
+    private val gestor = NotificationManagerCompat.from(app)
+
+    fun permitidos() = gestor.areNotificationsEnabled()
+    fun activos(cuenta: String) = prefs.getBoolean("activos_$cuenta", false)
+
+    fun configurar(cuenta: String, activos: Boolean) {
+        prefs.edit().putBoolean("activos_$cuenta", activos).apply()
+        if (!activos) limpiar()
+    }
+
+    fun observarChat(cuenta: String, miembro: String, mensajes: List<MensajeEquipo>, viendoChat: Boolean) {
+        synchronized(registroChat) {
+            val clave = "mensajes_${cuenta}_$miembro"
+            val conocidos = prefs.getStringSet(clave, null)
+            val entrantes = mensajesEntrantes(mensajes, conocidos, miembro)
+            val actuales = mensajes.mapTo(linkedSetOf(), MensajeEquipo::claveChat)
+            // Conserva también los ID recientes que aún no figuren en una respuesta repentina más antigua.
+            conocidos?.let(actuales::addAll)
+            prefs.edit().putStringSet(clave, actuales.take(200).toSet()).apply()
+
+            if (viendoChat) {
+                gestor.cancel(AVISO_CHAT)
+            } else if (entrantes.isNotEmpty() && activos(cuenta)) {
+                val texto = if (entrantes.size == 1) "Tienes un mensaje nuevo del equipo."
+                    else "Tienes ${entrantes.size} mensajes nuevos del equipo."
+                publicar(AVISO_CHAT, CANAL_CHAT, cuenta, DestinoAviso.EQUIPO, "Chat de CMQ Salud", texto)
+            }
+        }
+    }
+
+    fun observarDocumentos(cuenta: String, avisos: List<AvisoDocumental>, fechaLeida: Long) {
+        if (!activos(cuenta) || !permitidos()) return
+        val recientes = avisos.filter { it.fecha > fechaLeida }.sortedByDescending { it.fecha }
+        val clave = "documentos_$cuenta"
+        val entregados = prefs.getStringSet(clave, emptySet()).orEmpty()
+        val nuevos = recientes.filterNot { it.clave in entregados }
+        if (nuevos.isNotEmpty()) {
+            val texto = if (nuevos.size == 1) nuevos.single().mensaje
+                else "${nuevos.size} avisos documentales en Seguimiento y avisos."
+            publicar(AVISO_DOCUMENTOS, CANAL_DOCUMENTOS, cuenta, DestinoAviso.SEGUIMIENTO, "Seguimiento documental", texto)
+        } else if (recientes.isEmpty()) {
+            gestor.cancel(AVISO_DOCUMENTOS)
+        }
+        prefs.edit().putStringSet(clave, recientes.mapTo(mutableSetOf(), AvisoDocumental::clave)).apply()
+    }
+
+    fun seguimientoChat(cuenta: String): Notification {
+        canales()
+        return NotificationCompat.Builder(app, CANAL_SERVICIO)
+            .setSmallIcon(android.R.drawable.ic_dialog_email)
+            .setContentTitle("Avisos del chat activos")
+            .setContentText("CMQ Salud recibe mensajes de tu grupo.")
+            .setContentIntent(abrir(AVISO_SERVICIO, cuenta, DestinoAviso.EQUIPO))
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setOngoing(true)
+            .build()
+    }
+
+    fun limpiar() {
+        gestor.cancel(AVISO_CHAT)
+        gestor.cancel(AVISO_DOCUMENTOS)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun publicar(id: Int, canal: String, cuenta: String, destino: DestinoAviso, titulo: String, texto: String) {
+        if (!permitidos()) return
+        canales()
+        gestor.notify(
+            id, NotificationCompat.Builder(app, canal)
+                .setSmallIcon(android.R.drawable.ic_dialog_email)
+                .setContentTitle(titulo)
+                .setContentText(texto)
+                .setContentIntent(abrir(id, cuenta, destino))
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setAutoCancel(true)
+                .build()
+        )
+    }
+
+    private fun abrir(id: Int, cuenta: String, destino: DestinoAviso): PendingIntent {
+        val intencion = Intent(app, MainActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            .putExtra(EXTRA_CUENTA, cuenta)
+            .putExtra(EXTRA_DESTINO, destino.name)
+        return PendingIntent.getActivity(app, id, intencion, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    }
+
+    private fun canales() {
+        app.getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(
+            NotificationChannel(CANAL_CHAT, "Mensajes del equipo", NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(CANAL_DOCUMENTOS, "Avisos documentales", NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(CANAL_SERVICIO, "Recepción del chat en segundo plano", NotificationManager.IMPORTANCE_LOW)
+        ))
+    }
+
+    companion object {
+        const val AVISO_SERVICIO = 301
+        const val EXTRA_CUENTA = "cuenta_aviso"
+        const val EXTRA_DESTINO = "destino_aviso"
+        private const val AVISO_CHAT = 302
+        private const val AVISO_DOCUMENTOS = 303
+        private const val CANAL_SERVICIO = "cmq_chat_activo"
+        private const val CANAL_CHAT = "cmq_mensajes"
+        private const val CANAL_DOCUMENTOS = "cmq_documentos"
+        private val registroChat = Any()
+    }
+}

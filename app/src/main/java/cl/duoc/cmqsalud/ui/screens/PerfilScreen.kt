@@ -1,6 +1,11 @@
 package cl.duoc.cmqsalud.ui.screens
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -35,8 +40,11 @@ import cl.duoc.cmqsalud.model.RegionesComunasChile
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import cl.duoc.cmqsalud.ui.components.AppHeader
 import cl.duoc.cmqsalud.ui.components.AvatarPerfil
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
@@ -44,7 +52,8 @@ import cl.duoc.cmqsalud.viewmodel.AuthViewModel
 @Composable
 fun PerfilScreen(
     viewModel: AuthViewModel, onVolver: () -> Unit, onCerrarSesion: () -> Unit,
-    onSeguimiento: () -> Unit, onActivarBiometria: (String) -> Unit
+    onSeguimiento: () -> Unit, onActivarBiometria: (String) -> Unit,
+    notificacionesActivas: Boolean, onConfigurarAvisos: (Boolean) -> Unit
 ) {
     var perfil by remember { mutableStateOf(viewModel.perfilActual()) }
     var region by remember { mutableStateOf(perfil?.region.orEmpty()) }
@@ -108,6 +117,7 @@ fun PerfilScreen(
                         Text("Rol: ${datosPerfil.rol.etiqueta}", color = MaterialTheme.colorScheme.primary)
                     }
                 }
+                PreferenciasNotificaciones(notificacionesActivas, onConfigurarAvisos)
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Acceso biométrico", style = MaterialTheme.typography.titleMedium)
@@ -249,6 +259,45 @@ fun PerfilScreen(
             },
             dismissButton = { TextButton(enabled = !autenticacion.procesando, onClick = ::cerrar) { Text("Cancelar") } }
         )
+    }
+}
+
+@Composable
+private fun PreferenciasNotificaciones(activas: Boolean, onCambio: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    var revisarPermiso by remember { mutableStateOf(false) }
+    val permiso = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { concedido ->
+        revisarPermiso = !concedido
+        if (concedido) onCambio(true)
+    }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Notificaciones", style = MaterialTheme.typography.titleMedium)
+            Text("Recibe avisos de documentos de este dispositivo y mensajes del grupo compartido, también en segundo plano para el chat.",
+                style = MaterialTheme.typography.bodyMedium)
+            OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                if (activas) {
+                    onCambio(false)
+                    revisarPermiso = false
+                } else if (Build.VERSION.SDK_INT >= 33 &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    permiso.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else if (NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+                    onCambio(true)
+                    revisarPermiso = false
+                } else {
+                    revisarPermiso = true
+                }
+            }) { Text(if (activas) "Desactivar notificaciones" else "Activar notificaciones") }
+            if (revisarPermiso) {
+                Text("Permite los avisos de CMQ Salud en los ajustes de Android.", style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = {
+                    context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                }) { Text("Abrir ajustes de notificaciones") }
+            }
+        }
     }
 }
 

@@ -29,6 +29,7 @@ import cl.duoc.cmqsalud.model.ContrasenaRegistro
 import cl.duoc.cmqsalud.model.Documento
 import cl.duoc.cmqsalud.model.ReglasRevision
 import cl.duoc.cmqsalud.model.contenido
+import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -339,6 +340,49 @@ class Hito2InstrumentedTest {
         repo.eliminar(rechazado)
         assertTrue(repo.restaurar(id))
         assertEquals(rechazado, dao.buscarPorId(id))
+    }
+
+    @Test
+    fun avisosDocumentalesRespetanUnidadTipoYTitular() = enMemoria { auth, db, archivos ->
+        crearCuentas(auth)
+        val repo = DocumentoRepository(db, auth, archivos)
+        val viewModel = DocumentoViewModel(repo)
+
+        ingresar(auth, MARTA)
+        val marta = requireNotNull(auth.sesionActual())
+        val permisoNorte = repo.guardar(documento("Permiso Norte", "Permiso", marta.id)).toInt()
+        ingresar(auth, DIEGO)
+        val diego = requireNotNull(auth.sesionActual())
+        val permisoSur = repo.guardar(documento("Permiso Sur", "Permiso", diego.id)).toInt()
+        ingresar(auth, GESTION)
+        val certificado = repo.guardar(documento("Certificado de ensayo", "Certificado", marta.id)).toInt()
+
+        ingresar(auth, JEFATURA)
+        val jefatura = requireNotNull(auth.sesionActual())
+        assertEquals(listOf(permisoNorte), viewModel.documentosPorRevisar.first().map { it.id })
+        assertEquals(listOf("Permiso pendiente de revisión"), viewModel.avisosDocumentales(jefatura.id).first().map { it.mensaje })
+
+        ingresar(auth, RRHH)
+        val recursosHumanos = requireNotNull(auth.sesionActual())
+        assertEquals(setOf(permisoNorte, permisoSur, certificado), viewModel.documentosPorRevisar.first().map { it.id }.toSet())
+        assertEquals(3, viewModel.avisosDocumentales(recursosHumanos.id).first().size)
+        assertTrue(repo.revisar(permisoNorte, null, ReglasRevision.APROBADO, ""))
+        assertTrue(repo.revisar(certificado, null, ReglasRevision.RECHAZADO, "Falta respaldo"))
+
+        ingresar(auth, MARTA)
+        assertTrue(viewModel.documentosPorRevisar.first().isEmpty())
+        assertEquals(setOf("Documento aprobado", "Documento rechazado"),
+            viewModel.avisosDocumentales(marta.id).first().map { it.mensaje }.toSet())
+
+        ingresar(auth, GESTION)
+        val administrativo = requireNotNull(auth.sesionActual())
+        assertEquals("Documento rechazado", viewModel.avisosDocumentales(administrativo.id).first().single().mensaje)
+
+        ingresar(auth, DIEGO)
+        assertTrue(viewModel.avisosDocumentales(diego.id).first().isEmpty())
+        ingresar(auth, SOPORTE)
+        val admin = requireNotNull(auth.sesionActual())
+        assertTrue(viewModel.avisosDocumentales(admin.id).first().isEmpty())
     }
 
     @Test

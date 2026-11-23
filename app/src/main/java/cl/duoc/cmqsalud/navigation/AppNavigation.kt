@@ -21,6 +21,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -40,6 +41,8 @@ import androidx.navigation.navArgument
 import cl.duoc.cmqsalud.data.RolDemo
 import cl.duoc.cmqsalud.data.UsuarioDemo
 import cl.duoc.cmqsalud.data.AlcanceDocumental
+import cl.duoc.cmqsalud.notificaciones.AperturaAviso
+import cl.duoc.cmqsalud.notificaciones.DestinoAviso
 import cl.duoc.cmqsalud.ui.screens.RegistroUsuarioScreen
 import cl.duoc.cmqsalud.ui.screens.SeguimientoScreen
 import cl.duoc.cmqsalud.ui.screens.AdministracionScreen
@@ -55,6 +58,7 @@ import cl.duoc.cmqsalud.viewmodel.CatalogoViewModel
 import cl.duoc.cmqsalud.viewmodel.CatalogoViewModelFactory
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
 import cl.duoc.cmqsalud.viewmodel.EquipoViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 
 object Routes {
     const val HOME = "home"
@@ -83,7 +87,10 @@ fun AppNavigation(
     authViewModel: AuthViewModel,
     catalogoFactory: CatalogoViewModelFactory,
     equipoViewModel: EquipoViewModel,
+    aperturaAvisos: MutableStateFlow<AperturaAviso?>,
     servidor: String,
+    notificacionesActivas: Boolean,
+    onConfigurarAvisos: (Boolean) -> Unit,
     onConfigurarServidor: () -> Unit,
     onActivarBiometria: (String) -> Unit,
     onCerrarSesion: () -> Unit
@@ -91,9 +98,12 @@ fun AppNavigation(
     var confirmarSalida by remember { mutableStateOf(false) }
     val equipoActual by rememberUpdatedState(equipoViewModel)
     val servidorActual by rememberUpdatedState(servidor)
+    val avisosActivos by rememberUpdatedState(notificacionesActivas)
+    val configurarAvisos by rememberUpdatedState(onConfigurarAvisos)
     val fabricaCatalogo by rememberUpdatedState(catalogoFactory)
     val configurar by rememberUpdatedState(onConfigurarServidor)
     val entrada by navController.currentBackStackEntryAsState()
+    val solicitudAviso by aperturaAvisos.collectAsStateWithLifecycle()
     val rutaActual = entrada?.destination?.route
     val rolUsuario = usuario.rol
     val cargaPermitida = AlcanceDocumental.tiposDeCarga(usuario).isNotEmpty()
@@ -107,6 +117,23 @@ fun AppNavigation(
             launchSingleTop = true
             restoreState = destino != Routes.REGISTRO
         }
+    }
+
+    LaunchedEffect(solicitudAviso, rutaActual) {
+        val apertura = solicitudAviso ?: return@LaunchedEffect
+        if (rutaActual == null) return@LaunchedEffect
+        if (apertura.cuenta == usuario.id) {
+            when (apertura.destino) {
+                DestinoAviso.EQUIPO -> {
+                    equipoActual.abrirChat()
+                    if (rutaActual != Routes.EQUIPO) irPestana(Routes.EQUIPO)
+                }
+                DestinoAviso.SEGUIMIENTO -> if (rutaActual != Routes.SEGUIMIENTO) {
+                    navController.navigate(Routes.SEGUIMIENTO) { launchSingleTop = true }
+                }
+            }
+        }
+        aperturaAvisos.compareAndSet(apertura, null)
     }
 
     if (confirmarSalida) {
@@ -166,11 +193,10 @@ fun AppNavigation(
                 }
                 val leidos by authViewModel.lecturaAvisos.collectAsStateWithLifecycle(initialValue = 0L)
                 val datos by authViewModel.solicitudesDatos.collectAsStateWithLifecycle(initialValue = emptyList())
-                val seguimiento by viewModel.seguimiento.collectAsStateWithLifecycle(initialValue = emptyList())
-                val decisiones by viewModel.decisionesDocumento.collectAsStateWithLifecycle(initialValue = emptyList())
+                val avisosDocumentales by remember(usuario.id, viewModel) { viewModel.avisosDocumentales(usuario.id) }
+                    .collectAsStateWithLifecycle(initialValue = emptyList())
                 val nuevos = datos.count { it.titularId == usuario.id && it.fechaRevision > leidos } +
-                    seguimiento.count { it.cambio.solicitanteId == usuario.id && (it.cambio.fechaRevision ?: 0L) > leidos } +
-                    decisiones.count { (it.fechaRevision ?: 0L) > leidos }
+                    avisosDocumentales.count { it.fecha > leidos }
                 HomeScreen(
                     viewModel = viewModel,
                     nombreUsuario = usuario.nombre,
@@ -201,6 +227,8 @@ fun AppNavigation(
                 PerfilScreen(viewModel = authViewModel, onVolver = { irPestana(Routes.HOME) },
                     onCerrarSesion = { confirmarSalida = true },
                     onActivarBiometria = onActivarBiometria,
+                    notificacionesActivas = avisosActivos,
+                    onConfigurarAvisos = configurarAvisos,
                     onSeguimiento = { navController.navigate(Routes.SEGUIMIENTO) })
             }
             composable(Routes.EQUIPO) {

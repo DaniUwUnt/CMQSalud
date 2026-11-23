@@ -63,6 +63,17 @@ class DocumentoRepository(
         }
     }
 
+    fun observarDocumentosPorRevisar() = combine(dao.observarTodos(), dao.observarCambios(), auth.cambios) { docs, cambios, _ ->
+        val usuario = auth.sesionActual() ?: return@combine emptyList()
+        val conCorreccionPendiente = cambios.asSequence().filter { it.estado == ReglasRevision.PENDIENTE }
+            .map { it.documentoId }.toSet()
+        docs.filter { documento ->
+            documento.estado == ReglasRevision.PENDIENTE &&
+                documento.id !in conCorreccionPendiente &&
+                AlcanceDocumental.puedeRevisar(usuario, documento, titular(documento))
+        }
+    }
+
     fun observarDecisionesDocumento() = combine(dao.observarTodos(), dao.observarCambios(), auth.cambios) { docs, cambios, _ ->
         val usuario = auth.sesionActual() ?: return@combine emptyList()
         // Al publicar una corrección, ambos registros reciben la misma fecha de revisión.

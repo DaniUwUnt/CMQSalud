@@ -1,5 +1,6 @@
 package cl.duoc.cmqsalud.viewmodel
 
+import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -44,6 +45,10 @@ class EquipoViewModel(
     val compartido = _compartido.asStateFlow()
     private val _accion = MutableStateFlow(EstadoAccionEquipo())
     val accion = _accion.asStateFlow()
+    private val _chatVisible = MutableStateFlow(false)
+    val chatVisible = _chatVisible.asStateFlow()
+    private val _abrirChat = MutableStateFlow(false)
+    val abrirChatSolicitado = _abrirChat.asStateFlow()
     private val sincronizacion = Mutex()
     private var pendiente: EnvioEquipo? = null
 
@@ -51,17 +56,22 @@ class EquipoViewModel(
         vinculo.collectLatest { registro ->
             if (registro == null) return@collectLatest
             var perfilEnviado: PerfilEquipoRemoto? = null
+            var proximaPresencia = 0L
             try {
                 while (true) {
                     sincronizacion.withLock {
                         try {
-                            perfilEnviado = repositorio.presencia(usuarioId, registro, perfilEnviado)
+                            if (SystemClock.elapsedRealtime() >= proximaPresencia) {
+                                perfilEnviado = repositorio.presencia(usuarioId, registro, perfilEnviado)
+                                proximaPresencia = SystemClock.elapsedRealtime() + 5_000L
+                            }
                             val grupo = repositorio.consultar(usuarioId, registro)
                             _compartido.value = EstadoGrupoCompartido(registro.id, grupo)
                         } catch (error: CancellationException) {
                             throw error
                         } catch (error: Exception) {
                             perfilEnviado = null
+                            proximaPresencia = 0L
                             if (error is HttpException && error.code() == 401) {
                                 abandonarVinculo()
                                 _accion.update { it.copy(error = "La invitación ya no está vigente. Puedes ingresar otra.") }
@@ -70,12 +80,12 @@ class EquipoViewModel(
                             }
                         }
                     }
-                    delay(5_000)
+                    delay(2_500)
                 }
             } finally {
                 _compartido.update { if (it.miembroId == registro.id) it.copy(sinConexion = true) else it }
                 withContext(NonCancellable) {
-                    withTimeoutOrNull(1_500) {
+                    withTimeoutOrNull(3_000) {
                         try {
                             repositorio.desconectar(registro)
                         } catch (error: CancellationException) {
@@ -126,6 +136,18 @@ class EquipoViewModel(
 
     fun limpiarError() {
         _accion.update { it.copy(error = null) }
+    }
+
+    fun mostrarChat(visible: Boolean) {
+        _chatVisible.value = visible
+    }
+
+    fun abrirChat() {
+        _abrirChat.value = true
+    }
+
+    fun consumirAperturaChat() {
+        _abrirChat.value = false
     }
 
     private suspend fun abandonarVinculo() {

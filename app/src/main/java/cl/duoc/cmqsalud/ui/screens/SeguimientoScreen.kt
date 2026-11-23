@@ -46,6 +46,7 @@ fun SeguimientoScreen(
     val datos by authViewModel.solicitudesDatos.collectAsStateWithLifecycle(initialValue = emptyList())
     val seguimiento by documentos.seguimiento.collectAsStateWithLifecycle(initialValue = emptyList())
     val decisiones by documentos.decisionesDocumento.collectAsStateWithLifecycle(initialValue = emptyList())
+    val pendientes by documentos.documentosPorRevisar.collectAsStateWithLifecycle(initialValue = emptyList())
     val autenticacion by authViewModel.estado.collectAsStateWithLifecycle()
     var revisar by remember { mutableStateOf<SolicitudDatosPersonales?>(null) }
     val revisorDatos = usuario.rol == RolDemo.RECURSOS_HUMANOS && usuario.accesoSensible
@@ -57,6 +58,18 @@ fun SeguimientoScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (pendientes.isNotEmpty()) item {
+                Text("Documentos por revisar", style = MaterialTheme.typography.titleLarge)
+            }
+            items(pendientes, key = { "pendiente_${it.id}" }) { documento ->
+                Card(onClick = { onDocumento(documento.id) }, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(documento.nombre, style = MaterialTheme.typography.titleMedium)
+                        Text("${documento.tipo} · Pendiente de revisión", color = MaterialTheme.colorScheme.primary)
+                        Text("Registrado el ${fecha(documento.fechaCarga)}", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
             item { Text("Correcciones documentales", style = MaterialTheme.typography.titleLarge) }
             if (seguimiento.isEmpty()) item { Text("No hay correcciones documentales en tu bandeja.") }
             items(seguimiento, key = { "documento_${it.cambio.id}" }) { item ->
