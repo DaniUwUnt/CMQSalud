@@ -240,8 +240,13 @@ class AuthViewModel(internal val repository: AuthRepository) : ViewModel() {
         repository.cambiarPermisos(responsable.correo, correo, rol, unidad, contrato, sensible, cargo)
     }
 
-    fun guardarContacto(correo: String, celular: String, fijo: String, onResultado: (String?) -> Unit) =
-        operar(onResultado) { repository.actualizarContacto(correo, celular, fijo) }
+    fun cambiarCorreo(correo: String, correoNuevo: String, onResultado: (String?) -> Unit) = operar(onResultado) {
+        val responsable = repository.sesionActual() ?: error("Inicia sesión.")
+        repository.cambiarCorreo(responsable.correo, correo, correoNuevo)
+    }
+
+    fun guardarContacto(celular: String, fijo: String, onResultado: (String?) -> Unit) =
+        operar(onResultado) { repository.actualizarContacto(celular, fijo) }
 
     fun solicitarDatos(nombre: String, rut: String, onResultado: (String?) -> Unit) =
         operar(onResultado) { repository.solicitarDatos(nombre, rut) }

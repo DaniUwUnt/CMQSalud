@@ -14,10 +14,14 @@ object RetrofitCatalogo {
         return crear(baseUrl, seguirRedirecciones = false).create(EquipoApiService::class.java)
     }
 
-    private fun crear(baseUrl: String, seguirRedirecciones: Boolean): Retrofit {
+    fun crearDocumentosGrupo(baseUrl: String): DocumentosGrupoApiService {
+        return crear(baseUrl, seguirRedirecciones = false, segundos = 40).create(DocumentosGrupoApiService::class.java)
+    }
+
+    private fun crear(baseUrl: String, seguirRedirecciones: Boolean, segundos: Long = 7): Retrofit {
         val cliente = OkHttpClient.Builder()
             .connectTimeout(3, TimeUnit.SECONDS)
-            .callTimeout(7, TimeUnit.SECONDS)
+            .callTimeout(segundos, TimeUnit.SECONDS)
             .followRedirects(seguirRedirecciones)
             .build()
 

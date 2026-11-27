@@ -275,6 +275,7 @@ fun AppNavigation(
                 DetalleDocumentoScreen(
                     id = id,
                     viewModel = viewModel,
+                    equipo = equipoActual,
                     onVolver = { navController.popBackStack() },
                     onEditar = { reenvio -> navController.navigate(Routes.editar(id, reenvio)) },
                     usuarioId = usuario.id

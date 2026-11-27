@@ -9,9 +9,12 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
 import cl.duoc.cmqsalud.MainActivity
 import cl.duoc.cmqsalud.model.AvisoDocumental
 import cl.duoc.cmqsalud.model.MensajeEquipo
+import java.text.DateFormat
+import java.util.Date
 
 enum class DestinoAviso { EQUIPO, SEGUIMIENTO }
 
@@ -32,6 +35,7 @@ class AvisosAndroid(context: Context) {
 
     fun permitidos() = gestor.areNotificationsEnabled()
     fun activos(cuenta: String) = prefs.getBoolean("activos_$cuenta", false)
+    fun preferenciaGuardada(cuenta: String) = prefs.contains("activos_$cuenta")
 
     fun configurar(cuenta: String, activos: Boolean) {
         prefs.edit().putBoolean("activos_$cuenta", activos).apply()
@@ -51,9 +55,7 @@ class AvisosAndroid(context: Context) {
             if (viendoChat) {
                 gestor.cancel(AVISO_CHAT)
             } else if (entrantes.isNotEmpty() && activos(cuenta)) {
-                val texto = if (entrantes.size == 1) "Tienes un mensaje nuevo del equipo."
-                    else "Tienes ${entrantes.size} mensajes nuevos del equipo."
-                publicar(AVISO_CHAT, CANAL_CHAT, cuenta, DestinoAviso.EQUIPO, "Chat de CMQ Salud", texto)
+                publicarMensajes(cuenta, entrantes)
             }
         }
     }
@@ -89,6 +91,35 @@ class AvisosAndroid(context: Context) {
     fun limpiar() {
         gestor.cancel(AVISO_CHAT)
         gestor.cancel(AVISO_DOCUMENTOS)
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun publicarMensajes(cuenta: String, entrantes: List<MensajeEquipo>) {
+        if (!permitidos()) return
+        canales()
+        val reciente = entrantes.first()
+        val hora = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(reciente.fecha))
+        val estilo = NotificationCompat.MessagingStyle(Person.Builder().setName("Tú").setKey(cuenta).build())
+            .setConversationTitle("Chat de CMQ Salud")
+            .setGroupConversation(true)
+        entrantes.take(8).asReversed().forEach { mensaje ->
+            estilo.addMessage(mensaje.texto, mensaje.fecha,
+                Person.Builder().setName(mensaje.autor).setKey(mensaje.autorId).build())
+        }
+        gestor.notify(
+            AVISO_CHAT, NotificationCompat.Builder(app, CANAL_CHAT)
+                .setSmallIcon(android.R.drawable.ic_dialog_email)
+                .setContentTitle(reciente.autor)
+                .setContentText(reciente.texto)
+                .setSubText("Chat de CMQ Salud · $hora")
+                .setWhen(reciente.fecha)
+                .setShowWhen(true)
+                .setStyle(estilo)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setContentIntent(abrir(AVISO_CHAT, cuenta, DestinoAviso.EQUIPO))
+                .setAutoCancel(true)
+                .build()
+        )
     }
 
     @SuppressLint("MissingPermission")

@@ -43,6 +43,7 @@ import cl.duoc.cmqsalud.model.Documento
 import cl.duoc.cmqsalud.ui.components.AppHeader
 import cl.duoc.cmqsalud.ui.components.MiniaturaAdjunto
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
+import cl.duoc.cmqsalud.viewmodel.EquipoViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -54,6 +55,7 @@ import java.util.Locale
 fun DetalleDocumentoScreen(
     id: Int,
     viewModel: DocumentoViewModel,
+    equipo: EquipoViewModel,
     onVolver: () -> Unit,
     onEditar: (Long?) -> Unit,
     usuarioId: String
@@ -152,6 +154,7 @@ fun DetalleDocumentoScreen(
                         }
                     }
                 }
+                PublicarDocumentoGrupo(actual, equipo)
                 pendiente?.let {
                     TarjetaVersion(it, esPendiente = true, onAbrir = abrirAdjunto)
                 }

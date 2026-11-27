@@ -467,30 +467,41 @@ class AuthRepository(context: Context) {
     private fun numeroAdministradores(cuentas: JSONArray): Int =
         elementos(cuentas).count { rolDe(it) == RolDemo.ADMINISTRADOR && it.optBoolean("habilitada", true) }
 
-    private fun registrarCambio(cuentas: JSONArray, descripcion: String, correoSesion: String? = null): Boolean {
+    private fun registrarCambio(cuentas: JSONArray, descripcion: String): Boolean {
         val eventos = cargarAuditoria()
         eventos.put(JSONObject().put("fecha", System.currentTimeMillis()).put("descripcion", descripcion))
         val editor = preferences.edit().putString("cuentas", cuentas.toString())
             .putString("auditoria", eventos.toString())
-        if (correoSesion != null) editor.putString("sesion", correoSesion)
         if (!editor.commit()) return false
         refrescar()
         return true
     }
 
     @Synchronized
-    fun actualizarContacto(correo: String, celular: String, fijo: String): String? {
+    fun cambiarCorreo(solicitante: String, objetivo: String, correoNuevo: String): String? {
+        validarGestion(solicitante, objetivo)?.let { return it }
+        val email = normalizar(correoNuevo)
+        if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) return "Ingresa un correo válido."
+        val cuentas = cargarCuentas()
+        val cuenta = buscarEn(cuentas, objetivo) ?: return "La cuenta ya no existe."
+        val anterior = cuenta.getString("correo")
+        if (anterior == email) return null
+        if (buscarEn(cuentas, email) != null) return "Ese correo ya se encuentra registrado."
+        cuenta.put("correo", email)
+        return if (registrarCambio(cuentas, "$solicitante cambió el correo de $anterior a $email")) null
+        else "No se pudo guardar el correo."
+    }
+
+    @Synchronized
+    fun actualizarContacto(celular: String, fijo: String): String? {
         val usuario = sesionActual() ?: return "Inicia sesión."
-        val email = normalizar(correo)
         val movil = celular.trim()
         val telefono = fijo.trim()
-        if (!Patterns.EMAIL_ADDRESS.matcher(email).matches()) return "Ingresa un correo válido."
         if (!Regex("[+]569[0-9]{8}").matches(movil)) return "Usa +569 seguido de 8 dígitos."
         if (telefono.isNotBlank() && !Regex("[+]56[0-9]{8,10}").matches(telefono)) return "Revisa el teléfono fijo."
         val cuentas = cargarCuentas()
         val cuenta = buscarEn(cuentas, usuario.correo) ?: return "Cuenta no encontrada."
         val otras = elementos(cuentas).filter { it.optString("id") != usuario.id }
-        if (otras.any { it.optString("correo") == email }) return "Ese correo ya se encuentra registrado."
         when (NumeroTelefonoRegistro.buscarDuplicado(movil, telefono, otras.map {
             it.optString("celular") to it.optString("fijo")
         })) {
@@ -499,13 +510,12 @@ class AuthRepository(context: Context) {
             null -> Unit
         }
         val campos = buildList {
-            if (usuario.correo != email) add("correo")
             if (cuenta.optString("celular") != movil) add("celular")
             if (cuenta.optString("fijo") != telefono) add("teléfono fijo")
         }
         if (campos.isEmpty()) return null
-        cuenta.put("correo", email).put("celular", movil).put("fijo", telefono)
-        return if (registrarCambio(cuentas, "${usuario.correo} actualizó ${campos.joinToString()}", email)) null
+        cuenta.put("celular", movil).put("fijo", telefono)
+        return if (registrarCambio(cuentas, "${usuario.correo} actualizó ${campos.joinToString()}")) null
         else "No se pudo guardar el contacto."
     }
 

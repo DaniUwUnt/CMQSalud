@@ -220,9 +220,7 @@ fun PerfilScreen(
     }
     val actual = perfil
     if (actual != null && (editar || oficial)) {
-        var primerCampo by remember(editar) { mutableStateOf(
-            if (editar) actual.correo else autenticacion.usuario?.nombre.orEmpty()
-        ) }
+        var nombreCompleto by remember { mutableStateOf(autenticacion.usuario?.nombre.orEmpty()) }
         var segundoCampo by remember(editar) { mutableStateOf(if (editar) actual.celular else actual.rut) }
         var fijo by remember { mutableStateOf(actual.fijo) }
         var error by remember { mutableStateOf<String?>(null) }
@@ -240,10 +238,10 @@ fun PerfilScreen(
             title = { Text(if (editar) "Editar contacto" else "Corregir datos oficiales") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Text(if (editar) "Tu correo y teléfono se actualizan al guardar."
+                    Text(if (editar) "Para cambiar el correo de ingreso, contacta al administrador del sistema."
                         else "Los datos vigentes se mantienen mientras Recursos Humanos revisa la solicitud.")
-                    OutlinedTextField(primerCampo, { primerCampo = it; error = null },
-                        label = { Text(if (editar) "Correo electrónico" else "Nombre completo") }, singleLine = true)
+                    if (!editar) OutlinedTextField(nombreCompleto, { nombreCompleto = it; error = null },
+                        label = { Text("Nombre completo") }, singleLine = true)
                     OutlinedTextField(segundoCampo, { segundoCampo = it; error = null },
                         label = { Text(if (editar) "Celular (+569)" else "RUT ficticio") }, singleLine = true)
                     if (editar) OutlinedTextField(fijo, { fijo = it; error = null },
@@ -253,8 +251,8 @@ fun PerfilScreen(
             },
             confirmButton = {
                 TextButton(enabled = !autenticacion.procesando, onClick = {
-                    if (editar) viewModel.guardarContacto(primerCampo, segundoCampo, fijo, ::resultado)
-                    else viewModel.solicitarDatos(primerCampo, segundoCampo, ::resultado)
+                    if (editar) viewModel.guardarContacto(segundoCampo, fijo, ::resultado)
+                    else viewModel.solicitarDatos(nombreCompleto, segundoCampo, ::resultado)
                 }) { Text(if (editar) "Guardar contacto" else "Enviar a revisión") }
             },
             dismissButton = { TextButton(enabled = !autenticacion.procesando, onClick = ::cerrar) { Text("Cancelar") } }

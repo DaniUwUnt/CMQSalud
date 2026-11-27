@@ -26,6 +26,7 @@ import cl.duoc.cmqsalud.navigation.AuthNavigation
 import cl.duoc.cmqsalud.notificaciones.AperturaAviso
 import cl.duoc.cmqsalud.notificaciones.AvisosAndroid
 import cl.duoc.cmqsalud.notificaciones.AvisosChatService
+import cl.duoc.cmqsalud.notificaciones.PermisoInicialAvisos
 import cl.duoc.cmqsalud.ui.components.ConfigurarServidorDialog
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
 import cl.duoc.cmqsalud.viewmodel.CatalogoViewModelFactory
@@ -75,6 +76,10 @@ fun CMQSaludApp(
         val remoto by equipo.compartido.collectAsStateWithLifecycle()
         var notificacionesActivas by remember(usuario.id) { mutableStateOf(avisos.activos(usuario.id)) }
         val usuarioActual by rememberUpdatedState(usuario)
+        val configurarAvisos: (Boolean) -> Unit = { activo ->
+            avisos.configurar(usuario.id, activo)
+            notificacionesActivas = activo
+        }
 
         LaunchedEffect(lifecycle, equipo, usuario.id, notificacionesActivas) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -120,14 +125,12 @@ fun CMQSaludApp(
             aperturaAvisos = aperturaAvisos,
             servidor = servidor,
             notificacionesActivas = notificacionesActivas,
-            onConfigurarAvisos = { activo ->
-                avisos.configurar(usuario.id, activo)
-                notificacionesActivas = activo
-            },
+            onConfigurarAvisos = configurarAvisos,
             onConfigurarServidor = { mostrarServidor = true },
             onActivarBiometria = onBiometria,
             onCerrarSesion = authViewModel::cerrarSesion
         )
+        PermisoInicialAvisos(usuario.id, avisos, configurarAvisos)
         if (mostrarServidor) ConfigurarServidorDialog(configuracion) { mostrarServidor = false }
     }
 }

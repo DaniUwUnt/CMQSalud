@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
@@ -43,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -69,6 +71,7 @@ fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrir
     var confirmacion by remember { mutableStateOf<ConfirmacionAdmin?>(null) }
 
     var editarPermisos by remember { mutableStateOf<CuentaAdministrable?>(null) }
+    var editarCorreo by remember { mutableStateOf<CuentaAdministrable?>(null) }
 
     LaunchedEffect(autenticacion.usuario?.correo) { viewModel.actualizarCuentasAdmin() }
     val correoActual = autenticacion.usuario?.correo
@@ -163,7 +166,8 @@ fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrir
                     esPropia = cuenta.correo == correoActual,
                     procesando = admin.procesando,
                     onAccion = { confirmacion = ConfirmacionAdmin(cuenta, it) },
-                    onEditarPermisos = { editarPermisos = cuenta }
+                    onEditarPermisos = { editarPermisos = cuenta },
+                    onEditarCorreo = { editarCorreo = cuenta }
                 )
             }
             item {
@@ -240,6 +244,35 @@ fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrir
         )
     }
 
+    editarCorreo?.let { cuenta ->
+        var correo by remember(cuenta.correo) { mutableStateOf(cuenta.correo) }
+        var error by remember(cuenta.correo) { mutableStateOf<String?>(null) }
+        val procesando = autenticacion.procesando
+        AlertDialog(
+            onDismissRequest = { if (!procesando) editarCorreo = null },
+            title = { Text("Cambiar correo de ingreso") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(cuenta.nombre)
+                    OutlinedTextField(correo, { correo = it; error = null },
+                        label = { Text("Correo de ingreso") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true)
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !procesando && correo.isNotBlank(), onClick = {
+                    viewModel.cambiarCorreo(cuenta.correo, correo) { resultado ->
+                        if (resultado == null) {
+                            if (busqueda.equals(cuenta.correo, ignoreCase = true)) busqueda = correo.trim()
+                            editarCorreo = null
+                        } else error = resultado
+                    }
+                }) { Text("Guardar correo") }
+            },
+            dismissButton = { TextButton(enabled = !procesando, onClick = { editarCorreo = null }) { Text("Cancelar") } }
+        )
+    }
 }
 
 @Composable
@@ -261,7 +294,8 @@ private fun CuentaAdminCard(
     esPropia: Boolean,
     procesando: Boolean,
     onAccion: (AccionAdmin) -> Unit,
-    onEditarPermisos: () -> Unit
+    onEditarPermisos: () -> Unit,
+    onEditarCorreo: () -> Unit
 ) {
     var expandida by rememberSaveable(cuenta.correo) { mutableStateOf(false) }
     Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
@@ -314,6 +348,7 @@ private fun CuentaAdminCard(
                         OutlinedButton(onClick = onEditarPermisos, enabled = !procesando,
                             modifier = Modifier.weight(1f)) { Text("Editar permisos") }
                     }
+                    TextButton(onClick = onEditarCorreo, enabled = !procesando) { Text("Cambiar correo") }
                 }
             }
         }

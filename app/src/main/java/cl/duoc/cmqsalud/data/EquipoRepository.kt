@@ -1,15 +1,22 @@
 package cl.duoc.cmqsalud.data
 
 import android.content.Context
+import android.net.Uri
 import android.util.AtomicFile
 import cl.duoc.cmqsalud.data.remote.EnvioEquipo
+import cl.duoc.cmqsalud.data.remote.AdjuntoGrupo
+import cl.duoc.cmqsalud.data.remote.DocumentoGrupo
+import cl.duoc.cmqsalud.data.remote.DocumentoParaCompartir
 import cl.duoc.cmqsalud.data.remote.EquipoApiService
 import cl.duoc.cmqsalud.data.remote.GrupoEquipo
 import cl.duoc.cmqsalud.data.remote.InvitacionEquipo
 import cl.duoc.cmqsalud.data.remote.PerfilEquipoRemoto
 import cl.duoc.cmqsalud.data.remote.PresenciaEquipo
+import cl.duoc.cmqsalud.data.remote.RetrofitCatalogo
 import cl.duoc.cmqsalud.data.remote.VinculoEquipo
 import cl.duoc.cmqsalud.model.MensajeEquipo
+import cl.duoc.cmqsalud.model.Documento
+import cl.duoc.cmqsalud.model.TipoDocumental
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
@@ -28,8 +35,12 @@ class EquipoRepository(
     private val api: EquipoApiService?,
     private val baseUrl: String
 ) {
+    private val contexto = context.applicationContext
     private val carpeta = File(context.noBackupFilesDir, "grupo_compartido")
     val servicioConfigurado = api != null
+    private val documentosGrupo by lazy {
+        baseUrl.takeIf { api != null && it.isNotBlank() }?.let(RetrofitCatalogo::crearDocumentosGrupo)
+    }
 
     private var perfilEnCache: Triple<String, Long, PerfilEquipoRemoto>? = null
 
@@ -65,9 +76,9 @@ class EquipoRepository(
     suspend fun consultar(id: String, vinculo: VinculoEquipo) =
         requireNotNull(api).consultar(autorizar(id, vinculo))
 
-    suspend fun presencia(id: String, vinculo: VinculoEquipo, previo: PerfilEquipoRemoto?): PerfilEquipoRemoto {
+    suspend fun presencia(id: String, vinculo: VinculoEquipo, previo: PerfilEquipoRemoto?, escribiendo: Boolean): PerfilEquipoRemoto {
         val perfil = perfilCompartido(id)
-        requireNotNull(api).presencia(autorizar(id, vinculo), PresenciaEquipo(true, perfil.takeIf { it != previo }))
+        requireNotNull(api).presencia(autorizar(id, vinculo), PresenciaEquipo(true, perfil.takeIf { it != previo }, escribiendo))
         return perfil
     }
 
@@ -91,7 +102,43 @@ class EquipoRepository(
     suspend fun enviarLocal(id: String, envio: EnvioEquipo) {
         val usuario = usuarioActivo(id)
         val texto = requireNotNull(MensajeEquipo.normalizar(envio.texto))
-        dao.guardar(MensajeEquipo(envio.id, usuario.id, usuario.nombre, texto, System.currentTimeMillis(), usuario.rol.name))
+        val respuesta = envio.respuestaA?.let { referencia ->
+            requireNotNull(dao.buscar(referencia.id, referencia.autorId)) { "El mensaje citado ya no está disponible." }.citar()
+        }
+        dao.guardar(MensajeEquipo(envio.id, usuario.id, usuario.nombre, texto, System.currentTimeMillis(),
+            usuario.rol.name, respuesta))
+    }
+
+    fun puedePublicar(id: String, documento: Documento): Boolean {
+        val usuario = auth.sesionActual()?.takeIf { it.id == id } ?: return false
+        return (documento.creadoPorId == id || documento.titularId == id) &&
+            documento.deletedAt == null && !documento.soloEstado &&
+            TipoDocumental.entries.any { it.nombre == documento.tipo && !it.sensible } &&
+            AlcanceDocumental.acceso(usuario, documento, auth.buscarTitular(documento.titularId)) ==
+            AlcanceDocumental.Acceso.COMPLETO
+    }
+
+    suspend fun publicar(id: String, vinculo: VinculoEquipo, documento: Documento) {
+        require(puedePublicar(id, documento)) { "Solo puedes compartir una copia de tus documentos habilitados." }
+        val adjuntos = withContext(Dispatchers.IO) { ArchivosGrupo.preparar(contexto, documento.archivos()) }
+        requireNotNull(documentosGrupo).publicar(autorizar(id, vinculo), DocumentoParaCompartir(
+            documento.id, documento.nombre, documento.tipo, documento.descripcion, documento.estado, adjuntos
+        ))
+    }
+
+    suspend fun consultarDocumentos(id: String, vinculo: VinculoEquipo) =
+        requireNotNull(documentosGrupo).consultar(autorizar(id, vinculo))
+
+    suspend fun abrirAdjunto(id: String, vinculo: VinculoEquipo, documento: DocumentoGrupo, adjunto: AdjuntoGrupo): Uri {
+        val cuerpo = requireNotNull(documentosGrupo).descargar(
+            autorizar(id, vinculo), documento.autorId, documento.id, adjunto.indice
+        )
+        return withContext(Dispatchers.IO) { ArchivosGrupo.guardarTemporal(contexto, adjunto, cuerpo) }
+    }
+
+    suspend fun retirarDocumento(id: String, vinculo: VinculoEquipo, documento: DocumentoGrupo) {
+        require(documento.autorId == vinculo.id)
+        requireNotNull(documentosGrupo).retirar(autorizar(id, vinculo), documento.id)
     }
 
     suspend fun salir(id: String, vinculo: VinculoEquipo) {

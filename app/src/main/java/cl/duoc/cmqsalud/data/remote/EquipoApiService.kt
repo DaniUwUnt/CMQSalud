@@ -2,6 +2,7 @@ package cl.duoc.cmqsalud.data.remote
 
 import cl.duoc.cmqsalud.model.MensajeEquipo
 import cl.duoc.cmqsalud.model.MiembroEquipo
+import cl.duoc.cmqsalud.model.ReferenciaMensaje
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
@@ -14,9 +15,9 @@ data class InvitacionEquipo(
 )
 data class VinculoEquipo(val id: String, val token: String)
 data class PerfilEquipoRemoto(val cargo: String, val rol: String, val foto: String?)
-data class PresenciaEquipo(val enLinea: Boolean, val perfil: PerfilEquipoRemoto? = null)
-data class EnvioEquipo(val id: String, val texto: String)
-data class GrupoEquipo(val miembros: List<MiembroEquipo>, val mensajes: List<MensajeEquipo>)
+data class PresenciaEquipo(val enLinea: Boolean, val perfil: PerfilEquipoRemoto? = null, val escribiendo: Boolean = false)
+data class EnvioEquipo(val id: String, val texto: String, val respuestaA: ReferenciaMensaje? = null)
+data class GrupoEquipo(val miembros: List<MiembroEquipo>, val mensajes: List<MensajeEquipo>, val versionGrupo: Int = 0)
 
 interface EquipoApiService {
     @POST("equipo/integrantes")

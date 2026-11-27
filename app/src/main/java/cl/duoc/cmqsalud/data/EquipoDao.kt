@@ -12,6 +12,9 @@ interface EquipoDao {
     @Query("SELECT * FROM mensajes_equipo ORDER BY fecha DESC, id DESC LIMIT 100")
     fun observar(): Flow<List<MensajeEquipo>>
 
+    @Query("SELECT * FROM mensajes_equipo WHERE id = :id AND autorId = :autorId LIMIT 1")
+    suspend fun buscar(id: String, autorId: String): MensajeEquipo?
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun guardar(mensaje: MensajeEquipo)
 }

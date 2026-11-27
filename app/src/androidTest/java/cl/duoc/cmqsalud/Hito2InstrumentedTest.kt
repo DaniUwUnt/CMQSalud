@@ -394,7 +394,14 @@ class Hito2InstrumentedTest {
         val id = repo.guardar(documento("Contrato para perfil", "Contrato", titular.id)).toInt()
         ingresar(auth, MARTA)
         val correoNuevo = "marta.actualizada@cmq.test"
-        assertNull(auth.actualizarContacto(correoNuevo, "+56980010777", ""))
+        assertNull(auth.actualizarContacto("+56980010777", ""))
+        assertEquals(MARTA, auth.sesionActual()?.correo)
+        assertNotNull(auth.cambiarCorreo(MARTA, MARTA, correoNuevo))
+        ingresar(auth, SOPORTE)
+        assertNotNull(auth.cambiarCorreo(SOPORTE, MARTA, RRHH))
+        assertNull(auth.cambiarCorreo(SOPORTE, MARTA, correoNuevo))
+        assertTrue(auth.listarAuditoria(SOPORTE).any { it.descripcion.contains(correoNuevo) })
+        ingresar(auth, correoNuevo)
         assertEquals(correoNuevo, auth.sesionActual()?.correo)
         assertEquals(titular.id, auth.sesionActual()?.id)
         assertNotNull(repo.observarPorId(id).first())
@@ -450,7 +457,8 @@ class Hito2InstrumentedTest {
                 }).build()
             FrameworkSQLiteOpenHelperFactory().create(configuracion).use { it.writableDatabase }
             val db = Room.databaseBuilder(context, CMQDatabase::class.java, nombre)
-                .addMigrations(CMQDatabase.MIGRATION_5_6, CMQDatabase.MIGRATION_6_7, CMQDatabase.MIGRATION_7_8).build()
+                .addMigrations(CMQDatabase.MIGRATION_5_6, CMQDatabase.MIGRATION_6_7, CMQDatabase.MIGRATION_7_8,
+                    CMQDatabase.MIGRATION_8_9).build()
             try {
                     runBlocking {
                         val contrato = requireNotNull(db.documentoDao().buscarPorId(1))

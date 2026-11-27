@@ -1,4 +1,4 @@
-# CMQ Salud 1.9.5-ev3
+# CMQ Salud 1.9.6-ev3
 
 ## Cuentas y alcance de la evaluación
 
@@ -9,13 +9,14 @@ IT3 pide conectar una función real de la app a un endpoint GET y mostrar carga,
 ## Recorrido desde el APK de prueba
 
 1. Configura la administración del piloto en una instalación vacía. Crea dos cuentas ficticias y completa **Cargo (opcional)** cuando aporte contexto.
-2. Entra en **Equipo → Funcionarios**. En el modo local, la cuenta que está usando esta instalación figura **En línea** y las otras cuentas habilitadas figuran **Desconectado**. El panel de administración muestra **Habilitada** o **Bloqueada** como estado de acceso.
-3. En **Equipo → Chat general**, escribe y envía un mensaje de prueba con el teclado abierto. El campo pide mayúscula al comenzar una oración. Los mensajes nuevos quedan a la vista mientras escribes. Al consultar mensajes anteriores, **Ver mensajes nuevos** permite volver al final. La flecha junto al título **Equipo** abre las opciones del grupo.
+2. Entra en **Equipo → Funcionarios**. El punto verde indica **En línea** y el gris acompaña **Desconectado** o **Sin confirmar**. El panel de administración muestra **Habilitada** o **Bloqueada** como estado de acceso.
+3. En **Equipo → Chat general**, envía un mensaje y escribe el siguiente con el teclado abierto. El campo se vacía al aceptar el envío. Si falla, se ofrece reintentar desde el aviso que aparece sobre el campo. Las conversaciones se dividen por día y la flecha de cada mensaje abre una respuesta con cita. En el grupo compartido, los puntos animados indican que otro integrante está escribiendo. La flecha junto al título **Equipo** abre las opciones del grupo.
 4. En **Mi perfil → Añadir foto**, selecciona una imagen del dispositivo. Puedes cambiarla o quitarla. Su miniatura se muestra en Inicio, en el directorio de funcionarios y junto a los mensajes.
 5. En **Mi perfil → Activar acceso biométrico**, acepta el uso de la biometría en el dispositivo, confirma tu contraseña y completa el diálogo de Android. **Bloquear aplicación** vuelve al ingreso. **Usar contraseña** para la cuenta recordada abre un único campo. **Olvidar acceso rápido** retira la habilitación biométrica de CMQ Salud y abre el ingreso por correo y contraseña. Volver a la misma cuenta requiere una nueva activación voluntaria para usar la biometría.
 6. Las cuentas nuevas requieren al menos ocho caracteres, una mayúscula, una minúscula y un número. En **¿Has olvidado tu contraseña?** quedó la propuesta de enviar al correo registrado un código temporal de un solo uso para restablecerla. La cuenta se autentica con su contraseña registrada mientras el servicio de recuperación está pendiente.
 7. En **Nuevo → Adjuntos**, puedes combinar fotos de cámara, imágenes y PDF en cualquier orden. Se pueden quitar por separado. El detalle permite abrir cada archivo y exportar cada PDF. El historial de las correcciones conserva los adjuntos de cada versión.
-8. En **Mi perfil → Notificaciones**, activa los avisos de esa cuenta y acepta el permiso de Android. El aviso de chat abre **Equipo**. El aviso documental abre **Seguimiento y avisos**.
+8. En el primer ingreso de la cuenta, elige si quieres recibir avisos. Puedes cambiarlo en **Mi perfil → Notificaciones**. El aviso del chat muestra autor, texto y hora del mensaje más reciente y abre **Equipo**. El aviso documental abre **Seguimiento y avisos**.
+9. En **Panel de administración → Administrar esta cuenta → Cambiar correo**, el administrador puede corregir el correo de ingreso de otra cuenta. El cambio mantiene su identificador y queda registrado en el historial de cuentas. **Mi perfil → Editar contacto** permite editar los teléfonos.
 
 El acceso rápido requiere biometría fuerte compatible y ya configurada. Android verifica la huella u otra modalidad fuerte enrolada. La app usa una clave de Android Keystore que requiere esa comprobación para cada operación. Cualquier biometría fuerte inscrita en el dispositivo puede autorizarla, por lo que se ofrece con consentimiento para un equipo personal.
 
@@ -40,7 +41,7 @@ El acceso rápido requiere biometría fuerte compatible y ya configurada. Androi
 En el directorio del proyecto, con Python 3.11 o posterior, inicia el servicio de ensayo.
 
 ```powershell
-py -3 api_demo/servidor.py --invitaciones 2
+py -3 api_demo/servidor.py --invitaciones 3
 ```
 
 En dos emuladores Android Studio que tengan acceso al mismo equipo anfitrión, abre la flecha de **Equipo** y elige **Unirse a grupo compartido**. Usa un alias ficticio y una invitación distinta en cada cuenta. Los códigos de grupo caducan después de 20 minutos y se consumen al usarse. Conserva la consola durante la prueba. Cada integrante envía y recibe mensajes, y el directorio refleja las conexiones. Al cerrar sesión o pasar la app a segundo plano, se envía una señal de desconexión. Si se interrumpe la red antes de que llegue, la última presencia vence a los 35 segundos. Con la app abierta, el directorio y el chat se consultan aproximadamente cada 2,5 segundos más el tiempo de respuesta de la red.
@@ -55,7 +56,9 @@ En **Configurar servidor** se puede guardar una URL base HTTPS que exponga `/tip
 adb reverse tcp:8765 tcp:8765
 ```
 
-Después, elige **Teléfono por USB** dentro de **Configurar servidor**. Si conectas varios teléfonos al mismo equipo, usa `adb -s SERIAL reverse tcp:8765 tcp:8765` en cada uno. Para uso entre teléfonos sin USB se requiere un servicio HTTPS compartido. La sala comparte alias, cargo, rol, miniatura de perfil y mensajes con los integrantes invitados. Los archivos documentales quedan en cada instalación.
+Después, elige **Teléfono por USB** dentro de **Configurar servidor**. Si conectas varios teléfonos al mismo equipo, usa `adb -s SERIAL reverse tcp:8765 tcp:8765` en cada uno. Para uso entre teléfonos sin USB se requiere un servicio HTTPS compartido y el servidor actualizado. Si ya hay una sala en el equipo, la opción `--puerto` permite iniciar otra con su propio archivo `--equipo-db`. El túnel debe apuntar al puerto que imprime el servidor.
+
+Desde el detalle de un documento propio o registrado por tu cuenta, **Compartir con el grupo → Compartir copia** publica el nombre, tipo, descripción, estado al compartir y adjuntos de prueba. Los integrantes invitados la pueden abrir desde **Equipo → Compartidos**. La publicación admite contratos, anexos laborales, certificados y permisos con hasta 8 archivos y 8 MB en total. El autor de la publicación puede retirar la copia desde la misma pestaña. Los originales, el flujo de revisión y la auditoría se gestionan en el celular donde se registraron.
 
 ## Qué mostrar en el código
 
@@ -63,7 +66,8 @@ Después, elige **Teléfono por USB** dentro de **Configurar servidor**. Si cone
 | --- | --- |
 | Directorio y estados del grupo | `EquipoScreen` observa `EquipoViewModel`. El ViewModel actualiza su `StateFlow` a partir de `EquipoRepository`. |
 | Conexión GET de usuarios y chat | `EquipoApiService.consultar` define `GET /equipo`. Retrofit convierte el JSON con listas de integrantes y mensajes a `GrupoEquipo`. |
-| Persistencia local | `EquipoDao` lee y guarda `MensajeEquipo`. La migración 7→8 preserva los mensajes y los adjuntos anteriores y agrega las listas de adjuntos para cada documento y versión. |
+| Persistencia local | `EquipoDao` lee y guarda `MensajeEquipo`. La migración 8→9 agrega citas a los mensajes y conserva el historial anterior. |
+| Copias de documentos | `DocumentosGrupoApiService` usa el mismo token de equipo. El servidor almacena copias con adjuntos y permite retirar una copia a la cuenta del grupo que la publicó. |
 | Validación de acceso | `AuthRepository` comprueba que la cuenta esté habilitada. El servidor autoriza a integrantes del grupo por token y determina el autor del mensaje. |
 | Biometría y foto | `AccesoBiometrico` usa el cifrado de Android Keystore y la ventana nativa de `BiometricPrompt`. `FotosPerfil` copia la imagen seleccionada a almacenamiento privado. |
 
