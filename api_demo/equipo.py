@@ -80,6 +80,18 @@ class Equipo:
                     fecha INTEGER NOT NULL,
                     UNIQUE (integrante, id)
                 );
+                CREATE TABLE IF NOT EXISTS invitaciones_documentales (
+                    codigo TEXT PRIMARY KEY REFERENCES invitaciones (codigo),
+                    rol TEXT NOT NULL,
+                    unidad TEXT NOT NULL,
+                    sensible INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS integrantes_documentales (
+                    id TEXT PRIMARY KEY REFERENCES integrantes (id),
+                    rol TEXT NOT NULL,
+                    unidad TEXT NOT NULL,
+                    sensible INTEGER NOT NULL
+                );
             """)
             db.execute("BEGIN IMMEDIATE")
             columnas = {fila["name"] for fila in db.execute("PRAGMA table_info(integrantes)")}
@@ -104,12 +116,21 @@ class Equipo:
         finally:
             db.close()
 
-    def invitar(self, cantidad: int) -> list[str]:
+    def invitar(self, cantidad: int, permiso: tuple[str, str, bool] | None = None) -> list[str]:
+        if permiso is not None:
+            rol, unidad, sensible = permiso
+            if (rol not in ROLES or len(unidad) > 80 or
+                    (rol in {"JEFATURA", "ADMINISTRATIVO"} and not unidad.strip()) or
+                    (sensible and rol not in {"ADMINISTRATIVO", "RECURSOS_HUMANOS"})):
+                raise ValueError("Revisa el rol, la unidad y el permiso de antecedentes sensibles.")
         codigos = [secrets.token_urlsafe(15) for _ in range(cantidad)]
         with self.conexion() as db:
             db.executemany("INSERT INTO invitaciones(codigo, vence) VALUES (?, ?)", [
                 (huella(codigo), self.ahora() + INVITACION_SEGUNDOS) for codigo in codigos
             ])
+            if permiso is not None:
+                db.executemany("INSERT INTO invitaciones_documentales VALUES (?, ?, ?, ?)",
+                               [(huella(codigo), rol, unidad.strip(), sensible) for codigo in codigos])
         return codigos
 
     def unirse(self, datos: dict) -> dict:
@@ -127,6 +148,10 @@ class Equipo:
                 raise ErrorEquipo(HTTPStatus.FORBIDDEN, "Invitación inválida, vencida o usada.")
             db.execute("INSERT INTO integrantes (id, token, nombre, cargo, rol, foto) VALUES (?, ?, ?, ?, ?, ?)",
                        (identidad, huella(token), nombre, cargo, rol, foto))
+            db.execute("""
+                INSERT INTO integrantes_documentales (id, rol, unidad, sensible)
+                SELECT ?, rol, unidad, sensible FROM invitaciones_documentales WHERE codigo = ?
+            """, (identidad, huella(codigo)))
         return {"id": identidad, "token": token}
 
     def integrante(self, db, autorizacion: str) -> str:
@@ -211,18 +236,21 @@ class Equipo:
     def grupo(self, db) -> dict:
         ahora = self.ahora()
         miembro = db.execute("""
-            SELECT id, nombre, cargo, rol, foto, presente_hasta > ? AS enLinea,
-                   escribe_hasta > ? AS escribiendo FROM integrantes
-            WHERE token IS NOT NULL ORDER BY enLinea DESC, nombre COLLATE NOCASE
+            SELECT i.id, i.nombre, i.cargo, COALESCE(d.rol, i.rol) AS rol, i.foto, i.presente_hasta > ? AS enLinea,
+                   i.escribe_hasta > ? AS escribiendo FROM integrantes i
+            LEFT JOIN integrantes_documentales d ON d.id = i.id
+            WHERE i.token IS NOT NULL ORDER BY enLinea DESC, i.nombre COLLATE NOCASE
         """, (ahora, ahora))
         miembros = [dict(fila, enLinea=bool(fila["enLinea"]), escribiendo=bool(fila["escribiendo"])) for fila in miembro]
         mensajes = db.execute("""
-            SELECT m.id, m.integrante AS autorId, i.nombre AS autor, i.rol AS rolAutor, m.texto, m.fecha, m.respuesta
+            SELECT m.id, m.integrante AS autorId, i.nombre AS autor, COALESCE(d.rol, i.rol) AS rolAutor,
+                   m.texto, m.fecha, m.respuesta
             FROM mensajes m JOIN integrantes i ON i.id = m.integrante
+            LEFT JOIN integrantes_documentales d ON d.id = i.id
             ORDER BY m.orden DESC LIMIT 100
         """)
         return {
             "miembros": miembros,
             "mensajes": [dict(fila, respuesta=json.loads(fila["respuesta"]) if fila["respuesta"] else None) for fila in mensajes],
-            "versionGrupo": 2,
+            "versionGrupo": 3,
         }

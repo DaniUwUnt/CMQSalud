@@ -81,7 +81,7 @@ class AvisosAndroid(context: Context) {
         return NotificationCompat.Builder(app, CANAL_SERVICIO)
             .setSmallIcon(android.R.drawable.ic_dialog_email)
             .setContentTitle("Avisos del chat activos")
-            .setContentText("CMQ Salud recibe mensajes de tu grupo.")
+            .setContentText("CMQ Salud recibe mensajes y avisos de Documentos.")
             .setContentIntent(abrir(AVISO_SERVICIO, cuenta, DestinoAviso.EQUIPO))
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setOngoing(true)

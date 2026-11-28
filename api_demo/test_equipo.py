@@ -5,7 +5,6 @@ from tempfile import TemporaryDirectory
 import unittest
 from uuid import uuid4
 
-from documentos import DocumentosGrupo
 from equipo import Equipo, ErrorEquipo, ESCRITURA_SEGUNDOS, INVITACION_SEGUNDOS, PRESENCIA_SEGUNDOS
 
 
@@ -102,28 +101,3 @@ class EquipoTest(unittest.TestCase):
         self.assertEqual("Archivo", grupo["mensajes"][0]["respuesta"]["autor"])
         self.equipo.enviar(auth_b, respuesta)
         self.assertEqual(2, len(self.equipo.consultar(auth_a)["mensajes"]))
-
-    def test_compartir_permiso_con_adjunto_y_retirar_como_autor(self):
-        codigo_a, codigo_b = self.equipo.invitar(2)
-        autor = self.integrar(codigo_a, "Archivo")
-        lector = self.integrar(codigo_b, "Turno")
-        auth_a, auth_b = ["Bearer " + u["token"] for u in (autor, lector)]
-        documentos = DocumentosGrupo(self.equipo)
-        pdf = b"%PDF-1.4\n% prueba documental"
-        datos = {"id": 1, "nombre": "Permiso ficticio", "tipo": "Permiso", "descripcion": "",
-                 "estado": "Pendiente", "adjuntos": [{"nombre": "prueba.pdf", "datos": b64encode(pdf).decode()}]}
-        documentos.publicar(auth_a, lambda: datos)
-        documentos.publicar(auth_a, lambda: datos)
-        copia, = documentos.consultar(auth_b)
-        self.assertEqual("Archivo", copia["autor"])
-        self.assertEqual((pdf, "application/pdf"), documentos.descargar(auth_b, autor["id"], 1, 0))
-        with self.assertRaises(ErrorEquipo) as invitacion:
-            documentos.descargar("", autor["id"], 1, 0)
-        self.assertEqual(HTTPStatus.UNAUTHORIZED, invitacion.exception.estado)
-        with self.assertRaises(ErrorEquipo) as sensible:
-            documentos.publicar(auth_a, lambda: dict(datos, tipo="Licencia médica"))
-        self.assertEqual(HTTPStatus.FORBIDDEN, sensible.exception.estado)
-        documentos.retirar(auth_b, 1)
-        self.assertEqual(1, len(documentos.consultar(auth_b)))
-        documentos.retirar(auth_a, 1)
-        self.assertEqual([], documentos.consultar(auth_b))

@@ -7,8 +7,9 @@ import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
-from documentos import DocumentosGrupo, MAX_PUBLICACION
+from urllib.parse import parse_qs, urlsplit
+from documentos import MAX_PUBLICACION
+from documentos_en_linea import DocumentosEnLinea
 from equipo import Equipo, ErrorEquipo
 
 
@@ -17,11 +18,14 @@ RUTA = "/tipos-documento"
 
 
 def crear_handler(demora: float, escenario: str, equipo=None):
-    documentos = DocumentosGrupo(equipo) if equipo is not None else None
+    documentos = DocumentosEnLinea(equipo) if equipo is not None else None
 
     class CatalogoHandler(BaseHTTPRequestHandler):
         def do_GET(self):
             ruta = urlsplit(self.path).path
+            if ruta == "/documentos" or ruta.startswith("/documentos/"):
+                self.atender_documentos(ruta)
+                return
             if ruta == "/equipo" or ruta.startswith("/equipo/"):
                 self.atender_equipo(ruta)
                 return
@@ -40,7 +44,11 @@ def crear_handler(demora: float, escenario: str, equipo=None):
             self.enviar(HTTPStatus.OK, datos)
 
         def do_POST(self):
-            self.atender_equipo(urlsplit(self.path).path)
+            ruta = urlsplit(self.path).path
+            if ruta == "/documentos" or ruta.startswith("/documentos/"):
+                self.atender_documentos(ruta)
+            else:
+                self.atender_equipo(ruta)
 
         def do_PUT(self):
             self.atender_equipo(urlsplit(self.path).path)
@@ -67,13 +75,13 @@ def crear_handler(demora: float, escenario: str, equipo=None):
                 if equipo is None:
                     raise ErrorEquipo(HTTPStatus.NOT_FOUND, "Grupo compartido sin configurar.")
                 autorizacion = self.headers.get("Authorization", "")
-                archivo = re.fullmatch(r"/equipo/documentos/([a-f0-9-]{36})/(\d{1,10})/adjuntos/(\d{1,2})", ruta)
-                retirar = re.fullmatch(r"/equipo/documentos/(\d{1,10})", ruta)
                 match self.command, ruta:
                     case "GET", "/equipo":
                         self.enviar(HTTPStatus.OK, equipo.consultar(autorizacion))
                     case "POST", "/equipo/integrantes":
-                        self.enviar(HTTPStatus.CREATED, equipo.unirse(self.leer_json()))
+                        integrante = equipo.unirse(self.leer_json())
+                        documentos.publicar_cambio()
+                        self.enviar(HTTPStatus.CREATED, integrante)
                     case "PUT", "/equipo/presencia":
                         equipo.presencia(autorizacion, self.leer_json())
                         self.enviar(HTTPStatus.NO_CONTENT)
@@ -81,19 +89,35 @@ def crear_handler(demora: float, escenario: str, equipo=None):
                         self.enviar(HTTPStatus.OK, equipo.enviar(autorizacion, self.leer_json()))
                     case "DELETE", "/equipo/integrantes/yo":
                         equipo.salir(autorizacion)
+                        documentos.publicar_cambio()
                         self.enviar(HTTPStatus.NO_CONTENT)
-                    case "GET", "/equipo/documentos":
-                        self.enviar(HTTPStatus.OK, documentos.consultar(autorizacion))
-                    case "PUT", "/equipo/documentos":
-                        documentos.publicar(autorizacion, lambda: self.leer_json(MAX_PUBLICACION))
+                    case _:
+                        self.enviar(HTTPStatus.NOT_FOUND, {"mensaje": "Ruta no encontrada"})
+            except ErrorEquipo as error:
+                self.enviar(error.estado, {"mensaje": str(error)})
+
+        def atender_documentos(self, ruta):
+            try:
+                if documentos is None:
+                    raise ErrorEquipo(HTTPStatus.NOT_FOUND, "La mesa documental requiere una sala de prueba.")
+                autorizacion = self.headers.get("Authorization", "")
+                accion = re.fullmatch(r"/documentos/(\d{1,10})/acciones", ruta)
+                archivo = re.fullmatch(r"/documentos/(\d{1,10})/adjuntos/(\d{1,10})", ruta)
+                match self.command, ruta:
+                    case "GET", "/documentos":
+                        version = parse_qs(urlsplit(self.path).query).get("version", [""])[0]
+                        datos = documentos.consultar(autorizacion, version[:60])
+                        self.enviar(HTTPStatus.OK if datos is not None else HTTPStatus.NO_CONTENT, datos)
+                    case "POST", "/documentos":
+                        documentos.autorizar_carga_http(autorizacion)
+                        self.enviar(HTTPStatus.CREATED, documentos.cargar(autorizacion, self.leer_json(MAX_PUBLICACION)))
+                    case "POST", _ if accion:
+                        documentos.autorizar_carga_http(autorizacion)
+                        documentos.actuar(autorizacion, int(accion.group(1)), self.leer_json(MAX_PUBLICACION))
                         self.enviar(HTTPStatus.NO_CONTENT)
                     case "GET", _ if archivo:
-                        autor, documento, indice = archivo.groups()
-                        datos, mime = documentos.descargar(autorizacion, autor, int(documento), int(indice))
+                        datos, mime = documentos.descargar(autorizacion, *(int(n) for n in archivo.groups()))
                         self.enviar_bytes(HTTPStatus.OK, datos, mime)
-                    case "DELETE", _ if retirar:
-                        documentos.retirar(autorizacion, int(retirar.group(1)))
-                        self.enviar(HTTPStatus.NO_CONTENT)
                     case _:
                         self.enviar(HTTPStatus.NOT_FOUND, {"mensaje": "Ruta no encontrada"})
             except ErrorEquipo as error:
@@ -125,6 +149,8 @@ def main():
     parser.add_argument("--escenario", choices=("ok", "error"), default="ok", help="Responde HTTP 200 o 503.")
     parser.add_argument("--equipo-db", type=Path, default=Path(__file__).with_name("equipo.sqlite3"))
     parser.add_argument("--invitaciones", type=int, default=0, help="Cantidad de invitaciones de prueba (0 a 10).")
+    parser.add_argument("--permiso", action="append", default=[],
+                        help="Invitación documental ROL:UNIDAD. Añade :sensibles si corresponde.")
     parser.add_argument("--puerto", type=int, default=8765, help="Puerto local. Usa 0 para elegir uno libre.")
     args = parser.parse_args()
     if not 0 <= args.demora <= 5:
@@ -133,12 +159,26 @@ def main():
         parser.error("Indica entre 0 y 10 invitaciones.")
     if not 0 <= args.puerto <= 65535:
         parser.error("Indica un puerto local válido.")
-    equipo = Equipo(args.equipo_db) if args.invitaciones or args.equipo_db.exists() else None
+    permisos = []
+    for permiso in args.permiso:
+        campos = permiso.split(":")
+        if len(campos) not in {1, 2, 3} or (len(campos) == 3 and campos[2] != "sensibles"):
+            parser.error("Usa --permiso ROL:UNIDAD o ROL:UNIDAD:sensibles.")
+        permisos.append((campos[0], campos[1] if len(campos) > 1 else "", len(campos) == 3))
+    if len(permisos) > 10:
+        parser.error("Genera hasta 10 permisos documentales por ejecución.")
+    equipo = Equipo(args.equipo_db) if args.invitaciones or permisos or args.equipo_db.exists() else None
     with ThreadingHTTPServer(("127.0.0.1", args.puerto), crear_handler(args.demora, args.escenario, equipo)) as servidor:
         print(f"GET http://127.0.0.1:{servidor.server_port}{RUTA} · escenario {args.escenario}", flush=True)
         if equipo:
             for codigo in equipo.invitar(args.invitaciones):
                 print(f"Invitación (vence en 20 min) {codigo}", flush=True)
+            for permiso in permisos:
+                try:
+                    codigo, = equipo.invitar(1, permiso=permiso)
+                except ValueError as error:
+                    parser.error(str(error))
+                print(f"Invitación documental {permiso[0]} (vence en 20 min) {codigo}", flush=True)
         try:
             servidor.serve_forever()
         except KeyboardInterrupt:

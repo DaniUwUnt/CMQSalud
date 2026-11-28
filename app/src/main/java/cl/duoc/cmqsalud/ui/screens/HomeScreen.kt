@@ -71,6 +71,7 @@ fun HomeScreen(
     rol: RolDemo,
     onCerrarSesion: () -> Unit,
     onAbrirAdmin: (() -> Unit)? = null,
+    onAbrirAuditoriaDocumental: (() -> Unit)? = null,
     onAbrirDocumentos: () -> Unit,
     onAbrirSolicitudes: () -> Unit,
     avisosNuevos: Int = 0,
@@ -218,6 +219,13 @@ fun HomeScreen(
                     }
                 }
             }
+            onAbrirAuditoriaDocumental?.let { abrir ->
+                item {
+                    OutlinedButton(onClick = abrir, modifier = Modifier.padding(horizontal = 18.dp).fillMaxWidth()) {
+                        Text("Auditoría documental")
+                    }
+                }
+            }
             if (rol != RolDemo.ADMINISTRADOR) item {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -262,6 +270,8 @@ fun HomeScreen(
 @Composable
 fun DocumentosScreen(
     viewModel: DocumentoViewModel,
+    enLinea: Boolean = false,
+    estadoConexion: String? = null,
     onNuevoDocumento: (() -> Unit)?,
     onCerrarSesion: () -> Unit,
     onVerDetalle: (Int) -> Unit
@@ -285,7 +295,7 @@ fun DocumentosScreen(
                     Column(Modifier.weight(1f)) {
                         Text("Documentos", style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.Bold)
-                        Text("Consulta y administra tus registros",
+                        Text(if (enLinea) "Registros del grupo en línea" else "Registros de este dispositivo",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
@@ -293,6 +303,9 @@ fun DocumentosScreen(
                         Icon(Icons.Outlined.Logout, contentDescription = "Cerrar sesión")
                     }
                 }
+            }
+            estadoConexion?.let { estado ->
+                item { Text(estado, style = MaterialTheme.typography.bodyMedium) }
             }
             item {
                 OutlinedTextField(
@@ -347,7 +360,7 @@ fun DocumentosScreen(
                     }
                 }
             }
-            if (filtrados.isEmpty()) {
+            if (filtrados.isEmpty() && !(documentos.isEmpty() && estadoConexion != null)) {
                 item {
                     Text(if (documentos.isEmpty()) "Todavía no hay documentos guardados."
                          else "No encontramos documentos con esos filtros.",

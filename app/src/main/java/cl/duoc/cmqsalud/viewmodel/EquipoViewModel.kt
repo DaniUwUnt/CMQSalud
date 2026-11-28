@@ -1,19 +1,15 @@
 package cl.duoc.cmqsalud.viewmodel
 
 import android.os.SystemClock
-import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import cl.duoc.cmqsalud.data.EquipoRepository
-import cl.duoc.cmqsalud.data.remote.AdjuntoGrupo
-import cl.duoc.cmqsalud.data.remote.DocumentoGrupo
 import cl.duoc.cmqsalud.data.remote.EnvioEquipo
 import cl.duoc.cmqsalud.data.remote.GrupoEquipo
 import cl.duoc.cmqsalud.data.remote.PerfilEquipoRemoto
 import cl.duoc.cmqsalud.data.remote.VinculoEquipo
 import cl.duoc.cmqsalud.model.MensajeEquipo
-import cl.duoc.cmqsalud.model.Documento
 import cl.duoc.cmqsalud.model.ReferenciaMensaje
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -39,13 +35,6 @@ data class EstadoGrupoCompartido(
 
 data class EstadoAccionEquipo(val ejecutando: Boolean = false, val error: String? = null)
 
-data class EstadoDocumentosGrupo(
-    val documentos: List<DocumentoGrupo> = emptyList(),
-    val consultado: Boolean = false,
-    val operando: Boolean = false,
-    val error: String? = null
-)
-
 class EquipoViewModel(
     private val repositorio: EquipoRepository,
     val usuarioId: String
@@ -63,10 +52,7 @@ class EquipoViewModel(
     val abrirChatSolicitado = _abrirChat.asStateFlow()
     private val _enviosFallidos = MutableStateFlow<List<EnvioEquipo>>(emptyList())
     val enviosFallidos = _enviosFallidos.asStateFlow()
-    private val _documentosGrupo = MutableStateFlow(EstadoDocumentosGrupo())
-    val documentosGrupo = _documentosGrupo.asStateFlow()
     private val sincronizacion = Mutex()
-    private val consultaDocumentos = Mutex()
     private var ultimaEdicion: Long? = null
 
     suspend fun mantenerPresencia() {
@@ -195,77 +181,9 @@ class EquipoViewModel(
         _abrirChat.value = false
     }
 
-    fun puedePublicar(documento: Documento) = repositorio.puedePublicar(usuarioId, documento)
-
-    suspend fun actualizarDocumentos() = consultaDocumentos.withLock {
-        val registro = vinculo.value ?: return@withLock
-        try {
-            val documentos = repositorio.consultarDocumentos(usuarioId, registro)
-            if (vinculo.value == registro) _documentosGrupo.update {
-                it.copy(documentos = documentos, consultado = true, error = null)
-            }
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            if (vinculo.value == registro) _documentosGrupo.update {
-                it.copy(consultado = true, error = explicarDocumento(error))
-            }
-        }
-    }
-
-    fun publicar(documento: Documento, resultado: (Result<Unit>) -> Unit) = operarDocumento(resultado) {
-        repositorio.publicar(usuarioId, it, documento)
-    }
-
-    fun abrirAdjunto(documento: DocumentoGrupo, adjunto: AdjuntoGrupo, resultado: (Result<Uri>) -> Unit) =
-        operarDocumento(resultado) { repositorio.abrirAdjunto(usuarioId, it, documento, adjunto) }
-
-    fun retirarDocumento(documento: DocumentoGrupo, resultado: (Result<Unit>) -> Unit) = operarDocumento(resultado) {
-        repositorio.retirarDocumento(usuarioId, it, documento)
-        actualizarDocumentos()
-    }
-
-    private fun <T> operarDocumento(resultado: (Result<T>) -> Unit, operar: suspend (VinculoEquipo) -> T) {
-        if (_documentosGrupo.value.operando) return
-        val registro = vinculo.value
-        if (registro == null) {
-            resultado(Result.failure(IllegalStateException("Únete al grupo compartido para continuar.")))
-            return
-        }
-        _documentosGrupo.update { it.copy(operando = true) }
-        viewModelScope.launch {
-            val respuesta = try {
-                Result.success(operar(registro))
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                Result.failure(IllegalStateException(explicarDocumento(error)))
-            } finally {
-                if (vinculo.value == registro) _documentosGrupo.update { it.copy(operando = false) }
-            }
-            if (vinculo.value == registro) resultado(respuesta)
-        }
-    }
-
-    private fun explicarDocumento(error: Exception): String = when (error) {
-        is HttpException -> when (error.code()) {
-            400 -> "Revisa el nombre, la descripción y el formato de los adjuntos."
-            401 -> "La invitación ya no está vigente."
-            403 -> "El tipo de documento no se puede compartir con el grupo."
-            404 -> "La copia ya no está disponible o el servidor de prueba requiere actualización."
-            409 -> "El grupo alcanzó el límite de copias compartidas."
-            413 -> "Los adjuntos superan 8 MB en total."
-            else -> "El servidor no pudo completar la operación."
-        }
-        is IOException -> "No se pudo conectar. Inténtalo de nuevo."
-        is IllegalArgumentException, is IllegalStateException -> error.message ?: "Revisa el documento."
-        else -> "No se pudo completar la operación."
-    }
-
     private suspend fun abandonarVinculo() {
         repositorio.borrarVinculo(usuarioId)
         _enviosFallidos.value = emptyList()
-        _documentosGrupo.value = EstadoDocumentosGrupo()
         _compartido.value = EstadoGrupoCompartido()
         vinculo.value = null
     }

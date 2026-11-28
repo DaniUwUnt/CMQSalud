@@ -13,7 +13,9 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import cl.duoc.cmqsalud.data.AuthRepository
 import cl.duoc.cmqsalud.data.CMQDatabase
 import cl.duoc.cmqsalud.data.ConfiguracionServidor
+import cl.duoc.cmqsalud.data.DocumentoEnLineaRepository
 import cl.duoc.cmqsalud.data.EquipoRepository
+import cl.duoc.cmqsalud.data.avisosDocumentales
 import cl.duoc.cmqsalud.data.remote.RetrofitCatalogo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -21,7 +23,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
@@ -51,27 +57,54 @@ class AvisosChatService : Service() {
         return START_NOT_STICKY
     }
 
-    private suspend fun CoroutineScope.recibirEnSegundoPlano(cuenta: String, servidor: String, avisos: AvisosAndroid) {
+    private suspend fun recibirEnSegundoPlano(cuenta: String, servidor: String, avisos: AvisosAndroid) = coroutineScope {
         val auth = AuthRepository(applicationContext)
         val equipo = EquipoRepository(applicationContext, auth, CMQDatabase.getInstance(applicationContext).equipoDao(),
             RetrofitCatalogo.crearEquipo(servidor), servidor)
         val cicloApp = ProcessLifecycleOwner.get().lifecycle
-        while (isActive && auth.sesionActual()?.id == cuenta && avisos.activos(cuenta) && avisos.permitidos()) {
-            val vinculo = equipo.leerVinculo(cuenta) ?: return
-            if (!cicloApp.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                try {
-                    val grupo = equipo.consultar(cuenta, vinculo)
-                    if (auth.sesionActual()?.id == cuenta && equipo.leerVinculo(cuenta)?.id == vinculo.id) {
-                        avisos.observarChat(cuenta, vinculo.id, grupo.mensajes, viendoChat = false)
+        val seguimiento = launch {
+            cicloApp.currentStateFlow.map { it.isAtLeast(Lifecycle.State.STARTED) }.distinctUntilChanged()
+                .collectLatest { primerPlano ->
+                    if (!primerPlano) {
+                        val vinculo = equipo.leerVinculo(cuenta) ?: return@collectLatest
+                        val fuente = DocumentoEnLineaRepository(applicationContext,
+                            RetrofitCatalogo.crearDocumentosEnLinea(servidor)) {
+                            equipo.autorizacionDocumental(cuenta, vinculo.id)
+                        }
+                        coroutineScope {
+                            launch { fuente.mantenerMesa() }
+                            fuente.avisosDocumentales(vinculo.id).collect { documentos ->
+                                if (fuente.mesa.value != null && auth.sesionActual()?.id == cuenta &&
+                                    equipo.leerVinculo(cuenta)?.id == vinculo.id) {
+                                    avisos.observarDocumentos(cuenta, documentos.map {
+                                        it.copy(clave = "${vinculo.id}/${it.clave}")
+                                    }, auth.lecturaAvisos())
+                                }
+                            }
+                        }
                     }
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    if (error is HttpException && error.code() == 401) return
-                    // El siguiente intento retoma la consulta cuando vuelve la conexión.
                 }
+        }
+        try {
+            while (isActive && auth.sesionActual()?.id == cuenta && avisos.activos(cuenta) && avisos.permitidos()) {
+                val vinculo = equipo.leerVinculo(cuenta) ?: return@coroutineScope
+                if (!cicloApp.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    try {
+                        val grupo = equipo.consultar(cuenta, vinculo)
+                        if (auth.sesionActual()?.id == cuenta && equipo.leerVinculo(cuenta)?.id == vinculo.id) {
+                            avisos.observarChat(cuenta, vinculo.id, grupo.mensajes, viendoChat = false)
+                        }
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        if (error is HttpException && error.code() == 401) return@coroutineScope
+                        // El siguiente intento retoma la consulta cuando vuelve la conexión.
+                    }
+                }
+                delay(5_000L)
             }
-            delay(5_000L)
+        } finally {
+            seguimiento.cancel()
         }
     }
 

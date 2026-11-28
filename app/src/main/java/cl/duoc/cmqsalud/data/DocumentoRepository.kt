@@ -21,20 +21,20 @@ class DocumentoRepository(
     private val database: CMQDatabase,
     private val auth: AuthRepository,
     private val context: Context
-) {
+) : FuenteDocumental {
     private val dao = database.documentoDao()
 
-    fun observarTodos() = combine(dao.observarTodos(), auth.cambios) { documentos, _ ->
+    override fun observarTodos() = combine(dao.observarTodos(), auth.cambios) { documentos, _ ->
         val usuario = auth.sesionActual() ?: return@combine emptyList()
         documentos.mapNotNull { visible(usuario, it) }
     }
 
-    fun observarPorId(id: Int) = combine(dao.observarPorId(id), auth.cambios) { documento, _ ->
+    override fun observarPorId(id: Int) = combine(dao.observarPorId(id), auth.cambios) { documento, _ ->
         val usuario = auth.sesionActual() ?: return@combine null
         documento?.takeIf { it.deletedAt == null }?.let { visible(usuario, it) }
     }
 
-    fun observarHistorial(id: Int) = combine(
+    override fun observarHistorial(id: Int) = combine(
         dao.observarHistorial(id), dao.observarPorId(id), auth.cambios
     ) { eventos, documento, _ ->
         val usuario = auth.sesionActual()
@@ -43,7 +43,7 @@ class DocumentoRepository(
         ) eventos else emptyList()
     }
 
-    fun observarCambios(id: Int) = combine(
+    override fun observarCambios(id: Int) = combine(
         dao.observarCambiosDocumento(id), dao.observarPorId(id), auth.cambios
     ) { cambios, documento, _ ->
         val usuario = auth.sesionActual()
@@ -52,7 +52,7 @@ class DocumentoRepository(
         ) cambios else emptyList()
     }
 
-    fun observarSeguimiento() = combine(dao.observarTodos(), dao.observarCambios(), auth.cambios) { docs, cambios, _ ->
+    override fun observarSeguimiento() = combine(dao.observarTodos(), dao.observarCambios(), auth.cambios) { docs, cambios, _ ->
         val usuario = auth.sesionActual() ?: return@combine emptyList()
         val documentos = docs.associateBy(Documento::id)
         cambios.mapNotNull { cambio ->
@@ -63,7 +63,7 @@ class DocumentoRepository(
         }
     }
 
-    fun observarDocumentosPorRevisar() = combine(dao.observarTodos(), dao.observarCambios(), auth.cambios) { docs, cambios, _ ->
+    override fun observarDocumentosPorRevisar() = combine(dao.observarTodos(), dao.observarCambios(), auth.cambios) { docs, cambios, _ ->
         val usuario = auth.sesionActual() ?: return@combine emptyList()
         val conCorreccionPendiente = cambios.asSequence().filter { it.estado == ReglasRevision.PENDIENTE }
             .map { it.documentoId }.toSet()
@@ -74,7 +74,7 @@ class DocumentoRepository(
         }
     }
 
-    fun observarDecisionesDocumento() = combine(dao.observarTodos(), dao.observarCambios(), auth.cambios) { docs, cambios, _ ->
+    override fun observarDecisionesDocumento() = combine(dao.observarTodos(), dao.observarCambios(), auth.cambios) { docs, cambios, _ ->
         val usuario = auth.sesionActual() ?: return@combine emptyList()
         // Al publicar una corrección, ambos registros reciben la misma fecha de revisión.
         val publicaciones = cambios.filter { it.estado == ReglasRevision.APROBADO }
@@ -86,7 +86,7 @@ class DocumentoRepository(
         }
     }
 
-    fun observarPapelera() = combine(dao.observarEliminados(), dao.observarCambios(), auth.cambios) { documentos, cambios, _ ->
+    override fun observarPapelera() = combine(dao.observarEliminados(), dao.observarCambios(), auth.cambios) { documentos, cambios, _ ->
         val usuario = auth.sesionActual()?.takeIf { it.rol == RolDemo.RECURSOS_HUMANOS } ?: return@combine emptyList()
         val conHistorialDeCambios = cambios.mapTo(mutableSetOf(), CambioDocumento::documentoId)
         documentos.mapNotNull { documento ->
@@ -96,25 +96,25 @@ class DocumentoRepository(
         }
     }
 
-    fun observarAuditoriaGlobal() = combine(dao.observarAuditoriaGlobal(), auth.cambios) { eventos, _ ->
+    override fun observarAuditoriaGlobal() = combine(dao.observarAuditoriaGlobal(), auth.cambios) { eventos, _ ->
         if (auth.sesionActual()?.rol != RolDemo.ADMINISTRADOR) return@combine emptyList()
         // La auditoría operativa del administrador omite nombres de documentos y observaciones.
         eventos.map { it.copy(documentoNombre = "Registro ${it.documentoId}", descripcion = "Evento documental registrado") }
     }
 
-    fun titularesDeCarga(): List<UsuarioDemo> {
+    override fun titularesDeCarga(): List<UsuarioDemo> {
         val usuario = auth.sesionActual() ?: return emptyList()
         return auth.titularesDisponibles().filter { AlcanceDocumental.puedeElegirTitular(usuario, it) }
     }
 
-    fun tiposDeCarga() = auth.sesionActual()?.let(AlcanceDocumental::tiposDeCarga).orEmpty()
-    fun puedeSolicitar(documento: Documento) = auth.sesionActual()?.let {
+    override fun tiposDeCarga() = auth.sesionActual()?.let(AlcanceDocumental::tiposDeCarga).orEmpty()
+    override fun puedeSolicitar(documento: Documento) = auth.sesionActual()?.let {
         AlcanceDocumental.puedeSolicitar(it, documento, titular(documento))
     } ?: false
-    fun puedeRevisar(documento: Documento) = auth.sesionActual()?.let {
+    override fun puedeRevisar(documento: Documento) = auth.sesionActual()?.let {
         AlcanceDocumental.puedeRevisar(it, documento, titular(documento))
     } ?: false
-    fun puedeRetirar(documento: Documento) = auth.sesionActual()?.let {
+    override fun puedeRetirar(documento: Documento) = auth.sesionActual()?.let {
         AlcanceDocumental.puedeRetirar(it, documento, titular(documento))
     } ?: false
 
@@ -178,7 +178,7 @@ class DocumentoRepository(
         }
     }
 
-    suspend fun guardar(documento: Documento): Long = guardarConArchivos { copias ->
+    override suspend fun guardar(documento: Documento): Long = guardarConArchivos { copias ->
         val responsable = actor()
         validarContenido(documento)
         require(documento.tipo in AlcanceDocumental.tiposDeCarga(responsable)) { "Tu perfil no puede cargar ese tipo documental." }
@@ -196,7 +196,7 @@ class DocumentoRepository(
         id.toLong()
     }
 
-    suspend fun actualizar(documento: Documento, reenvioDe: Long? = null): Boolean = guardarConArchivos { copias ->
+    override suspend fun actualizar(documento: Documento, reenvioDe: Long?): Boolean = guardarConArchivos { copias ->
         val responsable = actor()
         validarContenido(documento)
         val anterior = dao.buscarPorId(documento.id) ?: return@guardarConArchivos false
@@ -241,7 +241,7 @@ class DocumentoRepository(
         true
     }
 
-    suspend fun revisar(id: Int, cambioId: Long?, nuevoEstado: String, observacion: String): Boolean =
+    override suspend fun revisar(id: Int, cambioId: Long?, nuevoEstado: String, observacion: String): Boolean =
         database.withTransaction {
             val responsable = actor()
             ReglasRevision.errorRevision(nuevoEstado, observacion)?.let { error(it) }
@@ -276,7 +276,7 @@ class DocumentoRepository(
             true
         }
 
-    suspend fun rectificarDecision(
+    override suspend fun rectificarDecision(
         id: Int, estadoVisto: String, fechaModificacionVista: Long, observacion: String
     ): Boolean = database.withTransaction {
         val responsable = actor()
@@ -302,7 +302,7 @@ class DocumentoRepository(
         true
     }
 
-    suspend fun eliminar(documento: Documento) = database.withTransaction {
+    override suspend fun eliminar(documento: Documento) = database.withTransaction {
         val responsable = actor()
         val anterior = dao.buscarPorId(documento.id) ?: error("Documento no encontrado.")
         check(AlcanceDocumental.puedeRetirar(responsable, anterior, titular(anterior)) && anterior.deletedAt == null) {
@@ -312,7 +312,7 @@ class DocumentoRepository(
         evento(anterior, responsable, "ELIMINACIÓN", "Movido a la papelera de recuperación")
     }
 
-    suspend fun restaurar(id: Int): Boolean = database.withTransaction {
+    override suspend fun restaurar(id: Int): Boolean = database.withTransaction {
         val responsable = actor()
         val anterior = dao.buscarPorId(id) ?: return@withTransaction false
         check(AlcanceDocumental.puedeRetirar(responsable, anterior, titular(anterior)))
@@ -325,7 +325,7 @@ class DocumentoRepository(
         true
     }
 
-    suspend fun borrarDefinitivamente(id: Int): Boolean {
+    override suspend fun borrarDefinitivamente(id: Int): Boolean {
         val anterior = database.withTransaction {
             val responsable = actor()
             val documento = dao.buscarPorId(id) ?: return@withTransaction null

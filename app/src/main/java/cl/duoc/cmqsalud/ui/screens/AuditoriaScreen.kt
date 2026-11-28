@@ -190,7 +190,7 @@ fun AuditoriaScreen(viewModel: DocumentoViewModel, onVolver: () -> Unit, mostrar
         AlertDialog(
             onDismissRequest = { if (!operando) confirmarBorrado = null },
             title = { Text("¿Borrar definitivamente?") },
-            text = { Text("Esta acción elimina el documento de la base local y no se puede deshacer. Su evento de auditoría permanece. Úsala solo con datos ficticios.") },
+            text = { Text("El documento se borrará definitivamente y su evento de auditoría quedará registrado.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmarBorrado = null
@@ -339,7 +339,9 @@ fun EventoAuditoriaCard(evento: EventoAuditoriaDocumento) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     HorizontalDivider()
                     Text("Documento #${evento.documentoId}", style = MaterialTheme.typography.bodySmall)
-                    Text("Correo: ${evento.actorCorreo}", style = MaterialTheme.typography.bodySmall)
+                    if (evento.actorCorreo.isNotBlank()) {
+                        Text("Correo: ${evento.actorCorreo}", style = MaterialTheme.typography.bodySmall)
+                    }
                     Text(evento.descripcion, style = MaterialTheme.typography.bodyMedium)
                 }
             }

@@ -84,6 +84,9 @@ fun AppNavigation(
     navController: NavHostController,
     viewModel: DocumentoViewModel,
     usuario: UsuarioDemo,
+    cuentaDocumental: UsuarioDemo?,
+    enLinea: Boolean,
+    estadoDocumentos: String?,
     authViewModel: AuthViewModel,
     catalogoFactory: CatalogoViewModelFactory,
     equipoViewModel: EquipoViewModel,
@@ -105,8 +108,11 @@ fun AppNavigation(
     val entrada by navController.currentBackStackEntryAsState()
     val solicitudAviso by aperturaAvisos.collectAsStateWithLifecycle()
     val rutaActual = entrada?.destination?.route
-    val rolUsuario = usuario.rol
-    val cargaPermitida = AlcanceDocumental.tiposDeCarga(usuario).isNotEmpty()
+    val rolDocumental = cuentaDocumental?.rol
+    val idDocumental = cuentaDocumental?.id.orEmpty()
+    val puedeVerDocumentos = rolDocumental != RolDemo.ADMINISTRADOR
+    val cargaPermitida = cuentaDocumental?.let { AlcanceDocumental.tiposDeCarga(it).isNotEmpty() } == true
+    val estadoMesa by rememberUpdatedState(estadoDocumentos)
     val rutasPrincipales = setOf(Routes.HOME, Routes.DOCUMENTOS, Routes.REGISTRO, Routes.EQUIPO, Routes.PERFIL)
     val redactandoEnEquipo = rutaActual == Routes.EQUIPO && WindowInsets.isImeVisible
 
@@ -140,7 +146,7 @@ fun AppNavigation(
         AlertDialog(
             onDismissRequest = { confirmarSalida = false },
             title = { Text("¿Cerrar sesión?") },
-            text = { Text("Tu información guardada seguirá disponible en este dispositivo.") },
+            text = { Text("Volverás a la pantalla de acceso.") },
             confirmButton = {
                 TextButton(onClick = { confirmarSalida = false; onCerrarSesion() }) { Text("Cerrar sesión") }
             },
@@ -158,7 +164,7 @@ fun AppNavigation(
                 NavigationBar {
                     val tabs = buildList {
                         add(Triple(Routes.HOME, "Inicio", Icons.Outlined.Home))
-                        if (rolUsuario != RolDemo.ADMINISTRADOR)
+                        if (puedeVerDocumentos)
                             add(Triple(Routes.DOCUMENTOS, "Documentos", Icons.Outlined.Description))
                         if (cargaPermitida)
                             add(Triple(Routes.REGISTRO, "Nuevo", Icons.Outlined.AddCircleOutline))
@@ -193,7 +199,7 @@ fun AppNavigation(
                 }
                 val leidos by authViewModel.lecturaAvisos.collectAsStateWithLifecycle(initialValue = 0L)
                 val datos by authViewModel.solicitudesDatos.collectAsStateWithLifecycle(initialValue = emptyList())
-                val avisosDocumentales by remember(usuario.id, viewModel) { viewModel.avisosDocumentales(usuario.id) }
+                val avisosDocumentales by remember(idDocumental, viewModel) { viewModel.avisosDocumentales(idDocumental) }
                     .collectAsStateWithLifecycle(initialValue = emptyList())
                 val nuevos = datos.count { it.titularId == usuario.id && it.fechaRevision > leidos } +
                     avisosDocumentales.count { it.fecha > leidos }
@@ -201,23 +207,28 @@ fun AppNavigation(
                     viewModel = viewModel,
                     nombreUsuario = usuario.nombre,
                     fotoPerfil = foto,
-                    rol = rolUsuario,
+                    rol = rolDocumental ?: usuario.rol,
                     onCerrarSesion = { confirmarSalida = true },
                     onAbrirDocumentos = { irPestana(Routes.DOCUMENTOS) },
                     onAbrirSolicitudes = { navController.navigate(Routes.SEGUIMIENTO) },
                     avisosNuevos = nuevos,
-                    onAbrirPapelera = if (rolUsuario == RolDemo.RECURSOS_HUMANOS) {
+                    onAbrirPapelera = if (rolDocumental == RolDemo.RECURSOS_HUMANOS) {
                         { navController.navigate(Routes.PAPELERA) }
                     } else null,
-                    onAbrirAdmin = if (rolUsuario == RolDemo.ADMINISTRADOR) {
+                    onAbrirAdmin = if (usuario.rol == RolDemo.ADMINISTRADOR) {
                         { navController.navigate(Routes.ADMINISTRACION) }
+                    } else null,
+                    onAbrirAuditoriaDocumental = if (rolDocumental == RolDemo.ADMINISTRADOR && usuario.rol != RolDemo.ADMINISTRADOR) {
+                        { navController.navigate(Routes.AUDITORIA) }
                     } else null,
                     onVerDetalle = { id -> navController.navigate(Routes.detalle(id)) }
                 )
             }
-            if (rolUsuario != RolDemo.ADMINISTRADOR) composable(Routes.DOCUMENTOS) {
+            if (puedeVerDocumentos) composable(Routes.DOCUMENTOS) {
                 DocumentosScreen(
                     viewModel = viewModel,
+                    enLinea = enLinea,
+                    estadoConexion = estadoMesa,
                     onNuevoDocumento = if (cargaPermitida) ({ irPestana(Routes.REGISTRO) }) else null,
                     onCerrarSesion = { confirmarSalida = true },
                     onVerDetalle = { id -> navController.navigate(Routes.detalle(id)) }
@@ -239,7 +250,7 @@ fun AppNavigation(
                     onDocumento = { navController.navigate(Routes.detalle(it)) },
                     onVolver = { navController.popBackStack() })
             }
-            if (rolUsuario == RolDemo.RECURSOS_HUMANOS) composable(Routes.PAPELERA) {
+            if (rolDocumental == RolDemo.RECURSOS_HUMANOS) composable(Routes.PAPELERA) {
                 AuditoriaScreen(viewModel, onVolver = { navController.popBackStack() }, mostrarPapelera = true)
             }
             if (cargaPermitida) composable(Routes.REGISTRO) {
@@ -247,11 +258,10 @@ fun AppNavigation(
                 RegistroDocumentoScreen(
                     viewModel = viewModel,
                     catalogoViewModel = catalogo,
-                    onConfigurarServidor = configurar,
                     onVolver = { irPestana(Routes.DOCUMENTOS) }
                 )
             }
-            if (rolUsuario == RolDemo.ADMINISTRADOR) {
+            if (usuario.rol == RolDemo.ADMINISTRADOR) {
                 composable(Routes.ADMINISTRACION) {
                     AdministracionScreen(
                         viewModel = authViewModel,
@@ -263,9 +273,9 @@ fun AppNavigation(
                 composable(Routes.CREAR_CUENTA) {
                     RegistroUsuarioScreen(authViewModel, configurar = false, onVolver = { navController.popBackStack() })
                 }
-                composable(Routes.AUDITORIA) {
-                    AuditoriaScreen(viewModel = viewModel, onVolver = { navController.popBackStack() })
-                }
+            }
+            if (usuario.rol == RolDemo.ADMINISTRADOR || rolDocumental == RolDemo.ADMINISTRADOR) composable(Routes.AUDITORIA) {
+                AuditoriaScreen(viewModel = viewModel, onVolver = { navController.popBackStack() })
             }
             composable(
                 route = Routes.DETALLE,
@@ -275,10 +285,9 @@ fun AppNavigation(
                 DetalleDocumentoScreen(
                     id = id,
                     viewModel = viewModel,
-                    equipo = equipoActual,
                     onVolver = { navController.popBackStack() },
                     onEditar = { reenvio -> navController.navigate(Routes.editar(id, reenvio)) },
-                    usuarioId = usuario.id
+                    usuarioId = idDocumental
                 )
             }
             composable(

@@ -21,7 +21,6 @@ sealed interface CatalogoUiState {
 class CatalogoViewModel(private val repository: CatalogoRepository) : ViewModel() {
     private val _uiState = MutableStateFlow<CatalogoUiState>(CatalogoUiState.Cargando)
     val uiState = _uiState.asStateFlow()
-    val tieneServidor = repository.tieneServidor
     private var carga: Job? = null
 
     fun cargar() {

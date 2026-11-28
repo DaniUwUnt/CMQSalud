@@ -1,0 +1,123 @@
+from base64 import b64encode
+from concurrent.futures import ThreadPoolExecutor
+from http import HTTPStatus
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from uuid import uuid4
+
+from documentos_en_linea import DocumentosEnLinea
+from equipo import Equipo, ErrorEquipo
+
+
+class DocumentosEnLineaTest(unittest.TestCase):
+    def setUp(self):
+        temporal = self.enterContext(TemporaryDirectory())
+        self.equipo = Equipo(Path(temporal) / "piloto.sqlite3")
+        self.mesa = DocumentosEnLinea(self.equipo)
+        self.rrhh, _ = self.unir("RECURSOS_HUMANOS", "Personas", sensibles=True)
+        self.carga, _ = self.unir("ADMINISTRATIVO", "Archivo", "Operaciones")
+        self.titular, self.id_titular = self.unir("FUNCIONARIO", "Titular", "Operaciones")
+        self.otro, _ = self.unir("ADMINISTRATIVO", "Otra unidad", "Atención")
+        self.jefe, _ = self.unir("JEFATURA", "Jefatura", "Operaciones")
+
+    def unir(self, rol, alias, unidad="", sensibles=False):
+        permiso = (rol, unidad, sensibles) if rol else None
+        codigo, = self.equipo.invitar(1, permiso)
+        persona = self.equipo.unirse({"codigo": codigo, "nombre": alias, "cargo": "", "rol": "RECURSOS_HUMANOS"})
+        return "Bearer " + persona["token"], persona["id"]
+
+    def datos(self, tipo="Certificado"):
+        return dict(tipo=tipo, nombre="Registro ficticio", descripcion="", titularId=self.id_titular,
+                    operacion=str(uuid4()), adjuntos=[])
+
+    def doc(self, actor=None):
+        ficha, = self.mesa.consultar(actor or self.rrhh)["documentos"]
+        return ficha["documento"]
+
+    def accion(self, operacion, actor=None, **datos):
+        doc = self.doc()
+        self.mesa.actuar(actor or self.rrhh, doc["id"], dict(accion=operacion, revision=doc["fechaModificacion"], **datos))
+
+    def test_certificado_se_registra_una_vez_y_notifica_a_lector_en_espera(self):
+        anterior = self.mesa.consultar(self.rrhh)["version"]
+        ajeno = self.mesa.consultar(self.otro)["version"]
+        datos = self.datos()
+        pdf = b"%PDF-1.4\n% respaldo ficticio"
+        datos["adjuntos"] = [{"nombre": "prueba.pdf", "datos": b64encode(pdf).decode()}]
+        with ThreadPoolExecutor(max_workers=1) as ejecutor:
+            espera = ejecutor.submit(self.mesa.consultar, self.rrhh, anterior, 3)
+            primero = self.mesa.cargar(self.carga, datos)
+            self.assertEqual(primero, self.mesa.cargar(self.carga, datos))
+            cambio = espera.result(timeout=4)
+        ficha, = cambio["documentos"]
+        self.assertTrue(ficha["revisar"])
+        self.assertEqual("CREACIÓN", cambio["historial"][0]["accion"])
+        doc = self.doc(self.titular)
+        archivo = int(doc["adjuntos"][0]["uri"].rsplit("/", 1)[1])
+        self.assertEqual((pdf, "application/pdf"), self.mesa.descargar(self.titular, doc["id"], archivo))
+        self.assertEqual([], self.mesa.consultar(self.otro)["documentos"])
+        self.assertIsNone(self.mesa.consultar(self.otro, ajeno, espera=0))
+        with self.assertRaises(ErrorEquipo) as fuera_de_unidad:
+            self.mesa.descargar(self.otro, doc["id"], archivo)
+        self.assertEqual(HTTPStatus.FORBIDDEN, fuera_de_unidad.exception.estado)
+
+    def test_rol_documental_proviene_de_la_invitacion(self):
+        chat, _ = self.unir(None, "Solo chat")
+        with self.assertRaises(ErrorEquipo) as sin_permiso:
+            self.mesa.consultar(chat)
+        self.assertEqual(HTTPStatus.FORBIDDEN, sin_permiso.exception.estado)
+        self.equipo.presencia(self.carga, {"enLinea": True, "perfil": {"cargo": "", "rol": "RECURSOS_HUMANOS"}})
+        self.assertEqual("ADMINISTRATIVO", self.mesa.consultar(self.carga)["cuenta"]["rol"])
+        self.mesa.cargar(self.carga, self.datos())
+        for actor in (self.carga, self.jefe, self.titular):
+            with self.assertRaises(ErrorEquipo) as sin_revision:
+                self.accion("revisar", actor, estado="Aprobado", motivo="")
+            self.assertEqual(HTTPStatus.FORBIDDEN, sin_revision.exception.estado)
+        permiso = self.datos("Permiso")
+        with self.assertRaises(ErrorEquipo):
+            self.mesa.cargar(self.titular, self.datos())
+        self.mesa.cargar(self.titular, permiso)
+
+    def test_revision_correccion_rectificacion_y_papelera_compartidas(self):
+        self.mesa.cargar(self.carga, self.datos())
+        previa = self.doc()["fechaModificacion"]
+        self.accion("revisar", estado="Aprobado", motivo="")
+        self.assertEqual("Aprobado", self.doc(self.titular)["estado"])
+        with self.assertRaises(ErrorEquipo) as desactualizado:
+            self.mesa.actuar(self.rrhh, self.doc()["id"], {"accion": "rectificar", "revision": previa, "motivo": "Cambió"})
+        self.assertEqual(HTTPStatus.CONFLICT, desactualizado.exception.estado)
+        self.accion("corregir", self.carga, nombre="Registro ajustado", descripcion="Actualizado", adjuntos=[])
+        cambio, = self.mesa.consultar(self.rrhh)["cambios"]
+        self.assertEqual("Registro ficticio", self.doc(self.titular)["nombre"])
+        self.accion("revisar", estado="Aprobado", motivo="", cambioId=cambio["id"])
+        self.assertEqual("Registro ajustado", self.doc(self.titular)["nombre"])
+        self.accion("rectificar", motivo="Antecedente incompleto")
+        self.assertEqual("Rechazado", self.doc(self.titular)["estado"])
+        self.accion("retirar")
+        self.assertEqual([], self.mesa.consultar(self.titular)["documentos"])
+        self.assertIsNotNone(self.doc()["deletedAt"])
+        with self.assertRaises(ErrorEquipo):
+            self.accion("borrar")
+        self.accion("restaurar")
+        self.assertIsNone(self.doc(self.titular)["deletedAt"])
+        self.assertEqual("RESTAURACIÓN", self.mesa.consultar(self.titular)["historial"][0]["accion"])
+
+    def test_borrado_definitivo_autorizado_y_licencia_solo_estado(self):
+        self.mesa.cargar(self.carga, self.datos())
+        self.accion("retirar")
+        self.accion("borrar")
+        self.assertEqual([], self.mesa.consultar(self.rrhh)["documentos"])
+        doc = self.datos("Licencia médica")
+        doc["descripcion"] = "Observación de prueba reservada"
+        doc["adjuntos"] = [{"nombre": "prueba.pdf", "datos": b64encode(b"%PDF-prueba").decode()}]
+        self.mesa.cargar(self.rrhh, doc)
+        reducido = self.doc(self.jefe)
+        self.assertTrue(reducido["soloEstado"])
+        self.assertEqual("", reducido["descripcion"])
+        self.assertEqual([], reducido["adjuntos"])
+        self.assertEqual([], self.mesa.consultar(self.jefe)["historial"])
+        archivo = int(self.doc()["adjuntos"][0]["uri"].rsplit("/", 1)[1])
+        with self.assertRaises(ErrorEquipo) as solo_estado:
+            self.mesa.descargar(self.jefe, reducido["id"], archivo)
+        self.assertEqual(HTTPStatus.FORBIDDEN, solo_estado.exception.estado)

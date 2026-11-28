@@ -43,7 +43,6 @@ import cl.duoc.cmqsalud.model.Documento
 import cl.duoc.cmqsalud.ui.components.AppHeader
 import cl.duoc.cmqsalud.ui.components.MiniaturaAdjunto
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
-import cl.duoc.cmqsalud.viewmodel.EquipoViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -55,7 +54,6 @@ import java.util.Locale
 fun DetalleDocumentoScreen(
     id: Int,
     viewModel: DocumentoViewModel,
-    equipo: EquipoViewModel,
     onVolver: () -> Unit,
     onEditar: (Long?) -> Unit,
     usuarioId: String
@@ -77,16 +75,14 @@ fun DetalleDocumentoScreen(
     var uriParaExportar by rememberSaveable(id) { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val exportarPdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { destino ->
-        val origen = uriParaExportar?.takeIf { uri ->
-            documento?.takeUnless { it.soloEstado }?.archivos()?.any { it.uri == uri } == true
-        }
+        val origen = documento?.takeUnless { it.soloEstado }?.archivos()?.firstOrNull { it.uri == uriParaExportar }
         uriParaExportar = null
         if (origen != null && destino != null) {
             scope.launch {
                 val guardado = withContext(Dispatchers.IO) {
                     runCatching {
                         val resolutor = context.contentResolver
-                        requireNotNull(resolutor.openInputStream(Uri.parse(origen))).use { entrada ->
+                        requireNotNull(resolutor.openInputStream(viewModel.abrirAdjunto(origen))).use { entrada ->
                             requireNotNull(resolutor.openOutputStream(destino, "w")).use { salida ->
                                 entrada.copyTo(salida)
                             }
@@ -103,7 +99,15 @@ fun DetalleDocumentoScreen(
     var decisionParaRectificar by remember(id) { mutableStateOf<Documento?>(null) }
 
     val abrirAdjunto: (AdjuntoDocumento) -> Unit = {
-        errorAlAbrir = AdjuntoUtils.abrir(context, it.uri, it.nombre)
+        scope.launch {
+            try {
+                errorAlAbrir = AdjuntoUtils.abrir(context, viewModel.abrirAdjunto(it).toString(), it.nombre)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                errorAlAbrir = error.message ?: "No se pudo abrir el adjunto."
+            }
+        }
     }
 
     Scaffold(topBar = { AppHeader(titulo = "Detalle del documento", subtitulo = "Consulta y acciones") }) { padding ->
@@ -154,7 +158,6 @@ fun DetalleDocumentoScreen(
                         }
                     }
                 }
-                PublicarDocumentoGrupo(actual, equipo)
                 pendiente?.let {
                     TarjetaVersion(it, esPendiente = true, onAbrir = abrirAdjunto)
                 }

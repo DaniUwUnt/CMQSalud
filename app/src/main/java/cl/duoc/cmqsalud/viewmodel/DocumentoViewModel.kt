@@ -2,22 +2,23 @@ package cl.duoc.cmqsalud.viewmodel
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import cl.duoc.cmqsalud.data.DocumentoRepository
+import cl.duoc.cmqsalud.data.FuenteDocumental
+import cl.duoc.cmqsalud.data.avisosDocumentales
+import cl.duoc.cmqsalud.data.DocumentoEnLineaRepository
 import cl.duoc.cmqsalud.model.Documento
 import cl.duoc.cmqsalud.model.AdjuntoDocumento
-import cl.duoc.cmqsalud.model.AvisoDocumental
 import cl.duoc.cmqsalud.model.CambioDocumento
 import cl.duoc.cmqsalud.model.DocumentoFormErrors
 import cl.duoc.cmqsalud.model.DocumentoFormUiState
 import cl.duoc.cmqsalud.model.ReglasRevision
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-class DocumentoViewModel(private val repository: DocumentoRepository) : ViewModel() {
+class DocumentoViewModel(private val repository: FuenteDocumental) : ViewModel() {
+    internal val fuenteEnLinea get() = repository as? DocumentoEnLineaRepository
     private val _formState = MutableStateFlow(DocumentoFormUiState())
     val formState: StateFlow<DocumentoFormUiState> = _formState.asStateFlow()
 
@@ -30,34 +31,9 @@ class DocumentoViewModel(private val repository: DocumentoRepository) : ViewMode
     fun puedeSolicitar(documento: Documento) = repository.puedeSolicitar(documento)
     fun puedeRevisar(documento: Documento) = repository.puedeRevisar(documento)
     fun puedeRetirar(documento: Documento) = repository.puedeRetirar(documento)
+    suspend fun abrirAdjunto(archivo: AdjuntoDocumento) = repository.abrirAdjunto(archivo)
 
-    fun avisosDocumentales(usuarioId: String) =
-        combine(documentosPorRevisar, seguimiento, decisionesDocumento) { pendientes, correcciones, decisiones ->
-            buildList {
-                pendientes.filterNot { it.creadoPorId == usuarioId }.forEach { doc ->
-                    add(AvisoDocumental("pendiente-${doc.id}", doc.fechaCarga, "${doc.tipo} pendiente de revisión"))
-                }
-                correcciones.forEach { (doc, cambio) ->
-                    if (cambio.estado == ReglasRevision.PENDIENTE) {
-                        if (cambio.solicitanteId != usuarioId && repository.puedeRevisar(doc)) {
-                            add(AvisoDocumental("correccion-${cambio.id}", cambio.fechaSolicitud,
-                                "Corrección de ${doc.tipo.lowercase()} pendiente de revisión"))
-                        }
-                    } else if (cambio.solicitanteId == usuarioId) {
-                        cambio.fechaRevision?.let { fecha ->
-                            val mensaje = if (cambio.estado == ReglasRevision.APROBADO) "Corrección aprobada"
-                                else "Corrección rechazada"
-                            add(AvisoDocumental("resultado-${cambio.id}-$fecha", fecha, mensaje))
-                        }
-                    }
-                }
-                decisiones.forEach { doc ->
-                    doc.fechaRevision?.let { fecha ->
-                        add(AvisoDocumental("decision-${doc.id}-$fecha", fecha, "Documento ${doc.estado.lowercase()}"))
-                    }
-                }
-            }
-        }
+    fun avisosDocumentales(usuarioId: String) = repository.avisosDocumentales(usuarioId)
 
     fun onNombreChange(valor: String) = _formState.update {
         it.copy(nombre = valor, errores = it.errores.copy(nombre = null), guardadoExitoso = false)

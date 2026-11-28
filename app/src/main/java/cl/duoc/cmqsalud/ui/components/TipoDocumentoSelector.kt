@@ -12,7 +12,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,10 +27,7 @@ fun TipoDocumentoSelector(
     seleccionado: String,
     error: String?,
     opciones: List<OpcionTipoDocumental>,
-    tieneServidor: Boolean,
-    onSeleccionar: (String) -> Unit,
-    onRecargar: () -> Unit,
-    onConfigurarServidor: () -> Unit
+    onSeleccionar: (String) -> Unit
 ) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(7.dp)) {
         Text("Tipo de documento", style = MaterialTheme.typography.titleMedium)
@@ -80,11 +76,7 @@ fun TipoDocumentoSelector(
                     }
                 }
             }
-            if (tieneServidor) TextButton(onClick = onRecargar) {
-                Text(if (estado is CatalogoUiState.Error) "Reintentar" else "Actualizar catálogo")
-            }
         }
-        TextButton(onClick = onConfigurarServidor) { Text("Configurar servidor") }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
     }
 }

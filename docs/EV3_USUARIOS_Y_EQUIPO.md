@@ -1,4 +1,4 @@
-# CMQ Salud 1.9.6-ev3
+# CMQ Salud 1.9.7-ev3
 
 ## Cuentas y alcance de la evaluación
 
@@ -14,7 +14,7 @@ IT3 pide conectar una función real de la app a un endpoint GET y mostrar carga,
 4. En **Mi perfil → Añadir foto**, selecciona una imagen del dispositivo. Puedes cambiarla o quitarla. Su miniatura se muestra en Inicio, en el directorio de funcionarios y junto a los mensajes.
 5. En **Mi perfil → Activar acceso biométrico**, acepta el uso de la biometría en el dispositivo, confirma tu contraseña y completa el diálogo de Android. **Bloquear aplicación** vuelve al ingreso. **Usar contraseña** para la cuenta recordada abre un único campo. **Olvidar acceso rápido** retira la habilitación biométrica de CMQ Salud y abre el ingreso por correo y contraseña. Volver a la misma cuenta requiere una nueva activación voluntaria para usar la biometría.
 6. Las cuentas nuevas requieren al menos ocho caracteres, una mayúscula, una minúscula y un número. En **¿Has olvidado tu contraseña?** quedó la propuesta de enviar al correo registrado un código temporal de un solo uso para restablecerla. La cuenta se autentica con su contraseña registrada mientras el servicio de recuperación está pendiente.
-7. En **Nuevo → Adjuntos**, puedes combinar fotos de cámara, imágenes y PDF en cualquier orden. Se pueden quitar por separado. El detalle permite abrir cada archivo y exportar cada PDF. El historial de las correcciones conserva los adjuntos de cada versión.
+7. En **Nuevo → Adjuntos**, puedes combinar fotos de cámara, imágenes y PDF en cualquier orden. El catálogo se consulta al abrir el formulario. En una sala con acceso documental, **Guardar documento** registra el original en el grupo y aparece en **Documentos** de las cuentas autorizadas. El detalle permite abrir los archivos, exportar PDF y consultar las versiones.
 8. En el primer ingreso de la cuenta, elige si quieres recibir avisos. Puedes cambiarlo en **Mi perfil → Notificaciones**. El aviso del chat muestra autor, texto y hora del mensaje más reciente y abre **Equipo**. El aviso documental abre **Seguimiento y avisos**.
 9. En **Panel de administración → Administrar esta cuenta → Cambiar correo**, el administrador puede corregir el correo de ingreso de otra cuenta. El cambio mantiene su identificador y queda registrado en el historial de cuentas. **Mi perfil → Editar contacto** permite editar los teléfonos.
 
@@ -34,19 +34,21 @@ El acceso rápido requiere biometría fuerte compatible y ya configurada. Androi
 
 **Enviar a papelera** permite a RR. HH. retirar un documento activo en su ámbito. La restauración recupera estado, adjuntos e historial. Los documentos pendientes sin solicitudes de corrección tienen 20 días de retención y admiten borrado definitivo. Las decisiones resueltas y las versiones con historial de cambios se conservan en la papelera hasta que se restauren. La delimitación de la carga de permisos para Funcionario, la rectificación y las condiciones de papelera son decisiones de esta versión del piloto.
 
-**Seguimiento y avisos** incluye documentos pendientes para los revisores autorizados. RR. HH. recibe avisos de los registros y correcciones dentro de su ámbito. Jefatura recibe los de permisos de su unidad. El titular y la cuenta que registra o solicita una corrección reciben el resultado que les corresponde. Los avisos documentales usan los datos de Room de esa instalación. Cuando se cambia de cuenta en el mismo dispositivo, los avisos pendientes se muestran en la sesión autorizada.
+**Seguimiento y avisos** incluye documentos pendientes para los revisores autorizados. RR. HH. recibe avisos de los registros y correcciones dentro de su ámbito. Jefatura recibe los de permisos de su unidad. El titular y la cuenta que registra o solicita una corrección reciben el resultado que les corresponde. En la sala en línea el servidor determina qué registros y decisiones puede consultar cada cuenta.
 
 ## Catálogo y grupo compartido de prueba
 
-En el directorio del proyecto, con Python 3.11 o posterior, inicia el servicio de ensayo.
+En el directorio del proyecto, con Python 3.11 o posterior, inicia una sala de ensayo con tres accesos documentales.
 
 ```powershell
-py -3 api_demo/servidor.py --invitaciones 3
+py -3 api_demo/servidor.py --equipo-db sala_ev3.sqlite3 --permiso "ADMINISTRATIVO:Operaciones" --permiso "RECURSOS_HUMANOS" --permiso "FUNCIONARIO:Operaciones"
 ```
 
 En dos emuladores Android Studio que tengan acceso al mismo equipo anfitrión, abre la flecha de **Equipo** y elige **Unirse a grupo compartido**. Usa un alias ficticio y una invitación distinta en cada cuenta. Los códigos de grupo caducan después de 20 minutos y se consumen al usarse. Conserva la consola durante la prueba. Cada integrante envía y recibe mensajes, y el directorio refleja las conexiones. Al cerrar sesión o pasar la app a segundo plano, se envía una señal de desconexión. Si se interrumpe la red antes de que llegue, la última presencia vence a los 35 segundos. Con la app abierta, el directorio y el chat se consultan aproximadamente cada 2,5 segundos más el tiempo de respuesta de la red.
 
-Al activar las notificaciones y unirse a un grupo, Android mantiene visible el indicador **Avisos del chat activos**. El servicio consulta los mensajes del grupo en segundo plano aproximadamente cada cinco segundos y avisa al recibir mensajes de otros integrantes. Si Android agrupa los avisos, despliega el grupo de notificaciones y toca **Chat de CMQ Salud** para abrir la conversación. El directorio indica quién está usando la app en primer plano. Al cerrar sesión se detiene la recepción de avisos de esa cuenta.
+Una invitación con `--permiso ROL:UNIDAD` asigna el rol y el ámbito documental desde el servidor. RR. HH. y Administrativo pueden recibir además el sufijo `:sensibles` si corresponde. Las invitaciones genéricas de `--invitaciones` habilitan el chat. Las cuentas locales de Android se usan para iniciar sesión en el dispositivo. El servidor valida la carga, los adjuntos, el titular y cada acción del registro usando la autorización de la sala.
+
+Al activar las notificaciones y unirse a un grupo, Android mantiene visible el indicador **Avisos del chat activos**. Recibe mensajes y avisos documentales autorizados mientras el servicio siga activo. Si Android agrupa los avisos, despliega el grupo de notificaciones para abrir el aviso individual. Al cerrar sesión se detiene la recepción de esa cuenta.
 
 En un teléfono, **Nuevo → Tipo de documento** abre el catálogo local de inmediato. Si se pierde la conexión a un servidor configurado, el formulario muestra el error y presenta automáticamente las opciones locales permitidas para el rol.
 
@@ -58,7 +60,9 @@ adb reverse tcp:8765 tcp:8765
 
 Después, elige **Teléfono por USB** dentro de **Configurar servidor**. Si conectas varios teléfonos al mismo equipo, usa `adb -s SERIAL reverse tcp:8765 tcp:8765` en cada uno. Para uso entre teléfonos sin USB se requiere un servicio HTTPS compartido y el servidor actualizado. Si ya hay una sala en el equipo, la opción `--puerto` permite iniciar otra con su propio archivo `--equipo-db`. El túnel debe apuntar al puerto que imprime el servidor.
 
-Desde el detalle de un documento propio o registrado por tu cuenta, **Compartir con el grupo → Compartir copia** publica el nombre, tipo, descripción, estado al compartir y adjuntos de prueba. Los integrantes invitados la pueden abrir desde **Equipo → Compartidos**. La publicación admite contratos, anexos laborales, certificados y permisos con hasta 8 archivos y 8 MB en total. El autor de la publicación puede retirar la copia desde la misma pestaña. Los originales, el flujo de revisión y la auditoría se gestionan en el celular donde se registraron.
+Para demostrar el flujo, inicia sesión con el código de **Administrativo** en el primer teléfono, el de **RR. HH.** en el segundo y el de **Funcionario** en el tercero. Desde el primero registra un certificado de prueba asignado al funcionario. El segundo lo recibe en **Documentos** sin actualizar la pantalla y puede aprobarlo, rechazarlo o enviarlo a papelera según su estado. El tercero puede ver su certificado y la decisión. El historial usa la identidad de sala de quien realizó cada acción. Cada versión admite hasta 8 archivos y 8 MB de adjuntos en total.
+
+La sala en línea comienza con su propio registro documental. Los documentos anteriores de Room se consultan en modo local. Dentro de la sala, una pérdida de conexión se muestra en **Documentos** y el formulario puede reintentar el guardado. La confirmación aparece cuando el servidor registra el documento.
 
 ## Qué mostrar en el código
 
@@ -67,7 +71,7 @@ Desde el detalle de un documento propio o registrado por tu cuenta, **Compartir 
 | Directorio y estados del grupo | `EquipoScreen` observa `EquipoViewModel`. El ViewModel actualiza su `StateFlow` a partir de `EquipoRepository`. |
 | Conexión GET de usuarios y chat | `EquipoApiService.consultar` define `GET /equipo`. Retrofit convierte el JSON con listas de integrantes y mensajes a `GrupoEquipo`. |
 | Persistencia local | `EquipoDao` lee y guarda `MensajeEquipo`. La migración 8→9 agrega citas a los mensajes y conserva el historial anterior. |
-| Copias de documentos | `DocumentosGrupoApiService` usa el mismo token de equipo. El servidor almacena copias con adjuntos y permite retirar una copia a la cuenta del grupo que la publicó. |
+| Documentos en línea | `DocumentosEnLineaApi` usa el token de equipo con alcance documental. `GET /documentos` espera una nueva versión del registro y entrega solo lo autorizado para esa cuenta. El servidor valida cada carga, revisión, corrección o acción de papelera y registra la auditoría en la misma transacción. |
 | Validación de acceso | `AuthRepository` comprueba que la cuenta esté habilitada. El servidor autoriza a integrantes del grupo por token y determina el autor del mensaje. |
 | Biometría y foto | `AccesoBiometrico` usa el cifrado de Android Keystore y la ventana nativa de `BiometricPrompt`. `FotosPerfil` copia la imagen seleccionada a almacenamiento privado. |
 

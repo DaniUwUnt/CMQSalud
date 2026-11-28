@@ -112,7 +112,7 @@ import java.util.Base64
 import java.util.Locale
 
 private enum class PestanaEquipo(val etiqueta: String) {
-    CHAT("Chat general"), FUNCIONARIOS("Funcionarios"), COMPARTIDOS("Compartidos")
+    CHAT("Chat general"), FUNCIONARIOS("Funcionarios")
 }
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
@@ -277,12 +277,10 @@ fun EquipoScreen(viewModel: EquipoViewModel, onConfigurarServidor: () -> Unit) {
             if (!invitar && !salir) accion.error?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
-            if (pestana != PestanaEquipo.COMPARTIDOS && grupo == null && !remoto.sinConexion) {
+            if (grupo == null && !remoto.sinConexion) {
                 CircularProgressIndicator(Modifier.align(Alignment.CenterHorizontally))
             }
-            if (pestana == PestanaEquipo.COMPARTIDOS) {
-                DocumentosGrupoPanel(viewModel, remoto.miembroId, Modifier.weight(1f))
-            } else if (pestana == PestanaEquipo.FUNCIONARIOS) {
+            if (pestana == PestanaEquipo.FUNCIONARIOS) {
                 LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(grupo?.miembros.orEmpty(), key = { it.id }) { miembro ->
                         FilaFuncionario(miembro, miembro.id == miId, !compartido || !remoto.sinConexion)

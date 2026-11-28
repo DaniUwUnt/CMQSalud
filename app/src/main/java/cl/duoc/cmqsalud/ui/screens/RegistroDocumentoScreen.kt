@@ -69,8 +69,7 @@ fun RegistroDocumentoScreen(
     onVolver: () -> Unit,
     documentoId: Int? = null,
     reenvioId: Long? = null,
-    catalogoViewModel: CatalogoViewModel? = null,
-    onConfigurarServidor: () -> Unit = {}
+    catalogoViewModel: CatalogoViewModel? = null
 ) {
     val state by viewModel.formState.collectAsStateWithLifecycle()
     if (documentoId != null) {
@@ -80,7 +79,7 @@ fun RegistroDocumentoScreen(
             .collectAsStateWithLifecycle(initialValue = emptyList())
         val reenviar = reenvioId?.let { id -> cambios.firstOrNull { it.id == id } }
         val actual = documento
-        LaunchedEffect(documentoId, actual?.fechaModificacion, reenviar?.id) {
+        LaunchedEffect(documentoId, actual?.id, reenviar?.id) {
             if (actual != null && viewModel.puedeSolicitar(actual) && (reenvioId == null || reenviar != null)) {
                 viewModel.prepararEdicion(actual, reenviar)
             }
@@ -103,8 +102,7 @@ fun RegistroDocumentoScreen(
         LaunchedEffect(catalogo) { catalogo.cargar() }
         FormularioDocumento(
             state, viewModel, onVolver, edicion = false,
-            estadoCatalogo = estadoCatalogo, tieneServidor = catalogo.tieneServidor,
-            onRecargarCatalogo = catalogo::cargar, onConfigurarServidor = onConfigurarServidor
+            estadoCatalogo = estadoCatalogo
         )
     }
 }
@@ -115,10 +113,7 @@ private fun FormularioDocumento(
     viewModel: DocumentoViewModel,
     onVolver: () -> Unit,
     edicion: Boolean,
-    estadoCatalogo: CatalogoUiState? = null,
-    tieneServidor: Boolean = false,
-    onRecargarCatalogo: () -> Unit = {},
-    onConfigurarServidor: () -> Unit = {}
+    estadoCatalogo: CatalogoUiState? = null
 ) {
     val context = LocalContext.current
     val tiposPermitidos = if (edicion) emptyList() else viewModel.tiposDeCarga
@@ -134,7 +129,7 @@ private fun FormularioDocumento(
         }
     }
     // La confirmación se muestra centrada, independientemente del scroll del formulario.
-    // La navegación ocurre solo después de que Room confirmó el guardado.
+    // La navegación ocurre después de que la fuente documental confirma el guardado.
     LaunchedEffect(state.guardadoExitoso) {
         if (state.guardadoExitoso) {
             delay(1900L)
@@ -182,7 +177,11 @@ private fun FormularioDocumento(
         topBar = {
             AppHeader(
                 titulo = if (edicion) "Solicitar corrección" else "Registrar documento",
-                subtitulo = if (edicion) "La versión vigente se conserva" else "Documento laboral · Datos ficticios"
+                subtitulo = when {
+                    edicion -> "Revisión del documento"
+                    viewModel.fuenteEnLinea != null -> "Registro en línea · Datos ficticios"
+                    else -> "Documento laboral · Datos ficticios"
+                }
             )
         }
     ) { innerPadding ->
@@ -229,10 +228,7 @@ private fun FormularioDocumento(
                     seleccionado = state.tipo,
                     error = state.errores.tipo,
                     opciones = tiposDisponibles,
-                    tieneServidor = tieneServidor,
-                    onSeleccionar = viewModel::onTipoChange,
-                    onRecargar = onRecargarCatalogo,
-                    onConfigurarServidor = onConfigurarServidor
+                    onSeleccionar = viewModel::onTipoChange
                 )
             }
 

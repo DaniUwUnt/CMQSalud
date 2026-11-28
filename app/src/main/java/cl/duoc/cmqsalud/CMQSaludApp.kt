@@ -1,5 +1,6 @@
 package cl.duoc.cmqsalud
 
+import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.Lifecycle
@@ -20,6 +21,8 @@ import cl.duoc.cmqsalud.data.EquipoRepository
 import cl.duoc.cmqsalud.data.EquipoDao
 import cl.duoc.cmqsalud.data.CatalogoRepository
 import cl.duoc.cmqsalud.data.ConfiguracionServidor
+import cl.duoc.cmqsalud.data.DocumentoEnLineaRepository
+import cl.duoc.cmqsalud.data.UsuarioDemo
 import cl.duoc.cmqsalud.data.remote.RetrofitCatalogo
 import cl.duoc.cmqsalud.navigation.AppNavigation
 import cl.duoc.cmqsalud.navigation.AuthNavigation
@@ -31,11 +34,49 @@ import cl.duoc.cmqsalud.ui.components.ConfigurarServidorDialog
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
 import cl.duoc.cmqsalud.viewmodel.CatalogoViewModelFactory
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
+import cl.duoc.cmqsalud.viewmodel.DocumentoViewModelFactory
 import cl.duoc.cmqsalud.viewmodel.EquipoViewModel
 import cl.duoc.cmqsalud.viewmodel.EquipoViewModelFactory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+
+private data class ContextoDocumental(
+    val modelo: DocumentoViewModel,
+    val cuenta: UsuarioDemo?,
+    val estado: String?
+)
+
+@Composable
+private fun recordarDocumentos(
+    contexto: Context,
+    usuario: UsuarioDemo,
+    servidor: String,
+    miembro: String?,
+    equipo: EquipoRepository,
+    local: DocumentoViewModel
+): ContextoDocumental = key(servidor, miembro) {
+    if (miembro == null || servidor.isBlank()) {
+        ContextoDocumental(local, usuario, null)
+    } else {
+        val fabrica = remember(equipo) {
+            DocumentoViewModelFactory(DocumentoEnLineaRepository(
+                contexto, RetrofitCatalogo.crearDocumentosEnLinea(servidor)
+            ) { equipo.autorizacionDocumental(usuario.id, miembro) })
+        }
+        val modelo: DocumentoViewModel = viewModel(
+            key = "documentos-${usuario.id}-$servidor-$miembro", factory = fabrica
+        )
+        val fuente = checkNotNull(modelo.fuenteEnLinea)
+        val mesa by fuente.mesa.collectAsStateWithLifecycle()
+        val error by fuente.errorConexion.collectAsStateWithLifecycle()
+        val ciclo = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(ciclo, fuente) {
+            ciclo.repeatOnLifecycle(Lifecycle.State.STARTED) { fuente.mantenerMesa() }
+        }
+        ContextoDocumental(modelo, mesa?.cuenta, error ?: if (mesa == null) "Conectando con Documentos…" else null)
+    }
+}
 
 @Composable
 fun CMQSaludApp(
@@ -72,8 +113,13 @@ fun CMQSaludApp(
         LaunchedEffect(lifecycle, equipo) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { equipo.mantenerPresencia() }
         }
-        val navController = rememberNavController()
         val remoto by equipo.compartido.collectAsStateWithLifecycle()
+        val miembro = remoto.miembroId
+        val documentos = recordarDocumentos(contexto, usuario, servidor, miembro, servicios.second, viewModel)
+        val modeloDocumental = documentos.modelo
+        val fuente = modeloDocumental.fuenteEnLinea
+        val cuentaDocumental = documentos.cuenta
+        val idDocumental = cuentaDocumental?.id
         var notificacionesActivas by remember(usuario.id) { mutableStateOf(avisos.activos(usuario.id)) }
         val usuarioActual by rememberUpdatedState(usuario)
         val configurarAvisos: (Boolean) -> Unit = { activo ->
@@ -81,7 +127,7 @@ fun CMQSaludApp(
             notificacionesActivas = activo
         }
 
-        LaunchedEffect(lifecycle, equipo, usuario.id, notificacionesActivas) {
+        LaunchedEffect(lifecycle, equipo, usuario.id, notificacionesActivas, modeloDocumental, idDocumental) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
                     combine(equipo.compartido, equipo.chatVisible) { estado, visible -> estado to visible }
@@ -93,12 +139,15 @@ fun CMQSaludApp(
                             }
                         }
                 }
-                if (notificacionesActivas) launch {
-                    combine(viewModel.avisosDocumentales(usuario.id), authViewModel.lecturaAvisos) { documentos, vistos ->
+                if (notificacionesActivas && idDocumental != null) launch {
+                    combine(modeloDocumental.avisosDocumentales(idDocumental), authViewModel.lecturaAvisos) { documentos, vistos ->
                         documentos to vistos
                     }.collect { (documentos, vistos) ->
                         if (authViewModel.repository.sesionActual() == usuarioActual) {
-                            avisos.observarDocumentos(usuario.id, documentos, vistos)
+                            val conOrigen = if (fuente == null) documentos else documentos.map {
+                                it.copy(clave = "$miembro/${it.clave}")
+                            }
+                            avisos.observarDocumentos(usuario.id, conOrigen, vistos)
                         }
                     }
                 }
@@ -115,21 +164,26 @@ fun CMQSaludApp(
             }
         }
         var mostrarServidor by rememberSaveable { mutableStateOf(false) }
-        AppNavigation(
-            navController = navController,
-            viewModel = viewModel,
-            usuario = usuario,
-            authViewModel = authViewModel,
-            catalogoFactory = servicios.first,
-            equipoViewModel = equipo,
-            aperturaAvisos = aperturaAvisos,
-            servidor = servidor,
-            notificacionesActivas = notificacionesActivas,
-            onConfigurarAvisos = configurarAvisos,
-            onConfigurarServidor = { mostrarServidor = true },
-            onActivarBiometria = onBiometria,
-            onCerrarSesion = authViewModel::cerrarSesion
-        )
+        key(servidor, miembro, cuentaDocumental?.rol) {
+            AppNavigation(
+                navController = rememberNavController(),
+                viewModel = modeloDocumental,
+                usuario = usuario,
+                cuentaDocumental = cuentaDocumental,
+                enLinea = fuente != null,
+                estadoDocumentos = documentos.estado,
+                authViewModel = authViewModel,
+                catalogoFactory = servicios.first,
+                equipoViewModel = equipo,
+                aperturaAvisos = aperturaAvisos,
+                servidor = servidor,
+                notificacionesActivas = notificacionesActivas,
+                onConfigurarAvisos = configurarAvisos,
+                onConfigurarServidor = { mostrarServidor = true },
+                onActivarBiometria = onBiometria,
+                onCerrarSesion = authViewModel::cerrarSesion
+            )
+        }
         PermisoInicialAvisos(usuario.id, avisos, configurarAvisos)
         if (mostrarServidor) ConfigurarServidorDialog(configuracion) { mostrarServidor = false }
     }
