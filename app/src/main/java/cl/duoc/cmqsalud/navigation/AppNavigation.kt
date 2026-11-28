@@ -198,11 +198,9 @@ fun AppNavigation(
                     value = authViewModel.fotoActual(usuario.id)
                 }
                 val leidos by authViewModel.lecturaAvisos.collectAsStateWithLifecycle(initialValue = 0L)
-                val datos by authViewModel.solicitudesDatos.collectAsStateWithLifecycle(initialValue = emptyList())
                 val avisosDocumentales by remember(idDocumental, viewModel) { viewModel.avisosDocumentales(idDocumental) }
                     .collectAsStateWithLifecycle(initialValue = emptyList())
-                val nuevos = datos.count { it.titularId == usuario.id && it.fechaRevision > leidos } +
-                    avisosDocumentales.count { it.fecha > leidos }
+                val nuevos = avisosDocumentales.count { it.fecha > leidos }
                 HomeScreen(
                     viewModel = viewModel,
                     nombreUsuario = usuario.nombre,
@@ -247,7 +245,7 @@ fun AppNavigation(
                 EquipoScreen(equipoActual, onConfigurarServidor = configurar)
             }
             composable(Routes.SEGUIMIENTO) {
-                SeguimientoScreen(usuario, authViewModel, viewModel,
+                SeguimientoScreen(usuario.id, rolDocumental ?: usuario.rol, authViewModel, viewModel,
                     onDocumento = { navController.navigate(Routes.detalle(it)) },
                     onVolver = { navController.popBackStack() })
             }

@@ -14,6 +14,7 @@ import cl.duoc.cmqsalud.model.ValidacionRut
 import cl.duoc.cmqsalud.model.ContrasenaRegistro
 import cl.duoc.cmqsalud.model.RegionesComunasChile
 import cl.duoc.cmqsalud.data.CuentaAdministrable
+import cl.duoc.cmqsalud.data.DatosOficialesCuenta
 import cl.duoc.cmqsalud.data.EventoAdmin
 import cl.duoc.cmqsalud.data.RolDemo
 import cl.duoc.cmqsalud.data.ContratoDemo
@@ -296,7 +297,6 @@ class AuthViewModel(
     }
 
     fun requiereConfiguracion() = repository.requiereConfiguracion()
-    val solicitudesDatos = repository.cambios.map { repository.solicitudesDatos() }
     val lecturaAvisos = repository.cambios.map { repository.lecturaAvisos() }
     fun marcarAvisosVistos() = repository.marcarAvisosVistos()
 
@@ -316,11 +316,11 @@ class AuthViewModel(
     fun guardarContacto(celular: String, fijo: String, onResultado: (String?) -> Unit) =
         operar(onResultado) { repository.actualizarContacto(celular, fijo) }
 
-    fun solicitarDatos(nombre: String, rut: String, onResultado: (String?) -> Unit) =
-        operar(onResultado) { repository.solicitarDatos(nombre, rut) }
-
-    fun revisarDatos(id: String, estado: String, motivo: String, onResultado: (String?) -> Unit) =
-        operar(onResultado) { repository.revisarDatos(id, estado, motivo) }
+    fun actualizarDatosOficiales(correo: String, datos: DatosOficialesCuenta, onResultado: (String?) -> Unit) =
+        operar(onResultado) {
+            val responsable = repository.sesionActual() ?: error("Inicia sesión.")
+            repository.actualizarDatosOficiales(responsable.correo, correo, datos)
+        }
 
     private fun operar(onResultado: (String?) -> Unit, accion: () -> String?) {
         if (_estado.value.procesando) return
@@ -385,14 +385,6 @@ class AuthViewModel(
     }
 
     fun perfilActual() = repository.perfilActual()
-
-    fun actualizarUbicacion(region: String, comuna: String, onResultado: (String?) -> Unit) {
-        viewModelScope.launch {
-            val error = withContext(Dispatchers.IO) { repository.actualizarUbicacion(region, comuna) }
-            onResultado(error)
-        }
-    }
-
 
     fun cerrarSesion() {
         if (_estado.value.procesando) return

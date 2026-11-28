@@ -13,7 +13,7 @@ import cl.duoc.cmqsalud.model.ContrasenaRegistro
 import javax.crypto.Cipher
 import android.util.Patterns
 import cl.duoc.cmqsalud.model.ValidacionRut
-import cl.duoc.cmqsalud.model.ReglasRevision
+import cl.duoc.cmqsalud.model.RegionesComunasChile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.Dispatchers
@@ -64,19 +64,16 @@ data class PerfilUsuarioDemo(
 )
 data class CuentaAdministrable(
     val nombre: String, val correo: String, val rol: RolDemo, val habilitada: Boolean,
-    val rut: String = "", val celular: String = "",
+    val datos: DatosOficialesCuenta, val celular: String = "",
     val unidad: String = "", val contrato: ContratoDemo = ContratoDemo.INDEFINIDO,
     val accesoSensible: Boolean = false, val cargo: String = ""
 )
 data class CuentaRapida(val id: String, val nombre: String)
 data class EventoAdmin(val fecha: Long, val descripcion: String)
 
-data class SolicitudDatosPersonales(
-    val id: String, val titular: String, val titularId: String,
-    val nombreAnterior: String, val rutAnterior: String,
-    val nombreSolicitado: String, val rutSolicitado: String,
-    val fecha: Long, val estado: String, val revisor: String,
-    val fechaRevision: Long, val motivo: String
+data class DatosOficialesCuenta(
+    val nombres: String, val apellidoPaterno: String, val apellidoMaterno: String,
+    val rut: String, val region: String, val comuna: String
 )
 
 /**
@@ -247,21 +244,6 @@ class AuthRepository(context: Context) {
             fijo = cuenta.optString("fijo"), region = cuenta.optString("region"),
             comuna = cuenta.optString("comuna"), rol = sesion.rol, cargo = sesion.cargo
         )
-    }
-
-    /** Completa o modifica únicamente la ubicación declarada por el usuario activo. */
-    @Synchronized
-    fun actualizarUbicacion(region: String, comuna: String): String? {
-        val usuario = sesionActual() ?: return "La sesión expiró. Ingresa nuevamente."
-        if (!cl.duoc.cmqsalud.model.RegionesComunasChile.comunaValida(region, comuna)) {
-            return "Selecciona una región y una comuna que correspondan."
-        }
-        val cuentas = cargarCuentas()
-        val cuenta = buscarEn(cuentas, usuario.correo) ?: return "Cuenta no encontrada."
-        cuenta.put("region", region)
-        cuenta.put("comuna", comuna)
-        return if (registrarCambio(cuentas, "${usuario.correo} actualizó su ubicación de perfil")) null
-        else "No fue posible guardar la región y comuna."
     }
 
     /** Devuelve null cuando se completa la operación, o un mensaje si falla. */
@@ -455,7 +437,7 @@ class AuthRepository(context: Context) {
             CuentaAdministrable(
                 cuenta.optString("nombre"), cuenta.optString("correo"),
                 rolDe(cuenta), cuenta.optBoolean("habilitada", true),
-                cuenta.optString("rut"), cuenta.optString("celular"),
+                datosOficiales(cuenta), cuenta.optString("celular"),
                 cuenta.optString("unidad"), contratoDe(cuenta), cuenta.optBoolean("accesoSensible"),
                 cuenta.optString("cargo")
             )
@@ -567,6 +549,54 @@ class AuthRepository(context: Context) {
     }
 
     @Synchronized
+    fun actualizarDatosOficiales(solicitante: String, objetivo: String, datos: DatosOficialesCuenta): String? {
+        if (!esAdministradorActivo(solicitante)) return "Acceso denegado: se requiere rol administrador."
+        val cuentas = cargarCuentas()
+        val cuenta = buscarEn(cuentas, objetivo) ?: return "La cuenta ya no existe."
+        val anterior = datosOficiales(cuenta)
+        val nombres = datos.nombres.trim()
+        val paterno = datos.apellidoPaterno.trim()
+        val materno = datos.apellidoMaterno.trim()
+        val rut = ValidacionRut.normalizado(datos.rut)
+        val cambioNombre = nombres != anterior.nombres || paterno != anterior.apellidoPaterno ||
+            materno != anterior.apellidoMaterno
+        val cambioRut = rut != ValidacionRut.normalizado(anterior.rut)
+        val cambioUbicacion = datos.region != anterior.region || datos.comuna != anterior.comuna
+
+        if (cambioNombre && nombres.length < 2) return "Ingresa el nombre de la persona."
+        if (cambioRut) {
+            if (!ValidacionRut.valido(datos.rut)) return "Revisa el RUT ficticio."
+            if (elementos(cuentas).any {
+                it.optString("id") != cuenta.optString("id") && ValidacionRut.normalizado(it.optString("rut")) == rut
+            }) return "El RUT ficticio ya está registrado en otra cuenta."
+        }
+        if (cambioUbicacion && !RegionesComunasChile.comunaValida(datos.region, datos.comuna)) {
+            return "Selecciona una región y una comuna que correspondan."
+        }
+        if (!cambioNombre && !cambioRut && !cambioUbicacion) return null
+
+        if (cambioNombre) {
+            cuenta.put("nombre", "$nombres $paterno".trim()).put("nombres", nombres)
+                .put("apellidoPaterno", paterno).put("apellidoMaterno", materno)
+        }
+        if (cambioRut) cuenta.put("rut", rut)
+        if (cambioUbicacion) cuenta.put("region", datos.region).put("comuna", datos.comuna)
+        val campos = buildList {
+            if (cambioNombre) add("nombre y apellidos")
+            if (cambioRut) add("RUT")
+            if (cambioUbicacion) add("región y comuna")
+        }
+        return if (registrarCambio(cuentas, "$solicitante actualizó ${campos.joinToString()} de $objetivo")) null
+        else "No se pudieron guardar los datos de la cuenta."
+    }
+
+    private fun datosOficiales(cuenta: JSONObject) = DatosOficialesCuenta(
+        cuenta.optString("nombres").ifBlank { cuenta.optString("nombre") },
+        cuenta.optString("apellidoPaterno"), cuenta.optString("apellidoMaterno"),
+        cuenta.optString("rut"), cuenta.optString("region"), cuenta.optString("comuna")
+    )
+
+    @Synchronized
     fun actualizarContacto(celular: String, fijo: String): String? {
         val usuario = sesionActual() ?: return "Inicia sesión."
         val movil = celular.trim()
@@ -592,89 +622,6 @@ class AuthRepository(context: Context) {
         return if (registrarCambio(cuentas, "${usuario.correo} actualizó ${campos.joinToString()}")) null
         else "No se pudo guardar el contacto."
     }
-
-    @Synchronized
-    fun solicitarDatos(nombre: String, rut: String): String? {
-        val usuario = sesionActual() ?: return "Inicia sesión."
-        val actual = obtenerCuenta(usuario.correo) ?: return "Cuenta no encontrada."
-        val propuesto = nombre.trim()
-        val rutPropuesto = normalizarRut(rut)
-        if (propuesto.length < 3 || !ValidacionRut.valido(rut)) return "Revisa el nombre y el RUT ficticios."
-        if (propuesto == usuario.nombre && rutPropuesto == actual.optString("rut")) return "Ingresa al menos un cambio."
-        val solicitudes = cargarSolicitudes()
-        if (elementos(solicitudes).any {
-            it.optString("titularId") == usuario.id && it.optString("estado") == ReglasRevision.PENDIENTE
-        }) return "Ya tienes una corrección en revisión."
-        if (elementos(cargarCuentas()).any {
-            it.optString("id") != usuario.id && normalizarRut(it.optString("rut")) == rutPropuesto
-        }) return "El RUT ya se encuentra registrado."
-        solicitudes.put(JSONObject()
-            .put("id", UUID.randomUUID().toString()).put("titularId", usuario.id)
-            .put("titular", usuario.nombre).put("solicitante", usuario.correo)
-            .put("nombreAnterior", usuario.nombre).put("rutAnterior", actual.optString("rut"))
-            .put("nombreSolicitado", propuesto).put("rutSolicitado", rutPropuesto)
-            .put("estado", ReglasRevision.PENDIENTE).put("fecha", System.currentTimeMillis()))
-        return guardarSolicitudes(solicitudes)
-    }
-
-    @Synchronized
-    fun solicitudesDatos(): List<SolicitudDatosPersonales> {
-        val usuario = sesionActual() ?: return emptyList()
-        return elementos(cargarSolicitudes()).filter {
-            it.optString("titularId") == usuario.id ||
-                (usuario.rol == RolDemo.RECURSOS_HUMANOS && usuario.accesoSensible)
-        }.asReversed().map {
-            SolicitudDatosPersonales(it.optString("id"), it.optString("titular"), it.optString("titularId"),
-                it.optString("nombreAnterior"), it.optString("rutAnterior"),
-                it.optString("nombreSolicitado"), it.optString("rutSolicitado"),
-                it.optLong("fecha"), it.optString("estado"), it.optString("revisor"),
-                it.optLong("fechaRevision"), it.optString("motivo"))
-        }
-    }
-
-    @Synchronized
-    fun revisarDatos(id: String, estado: String, motivo: String): String? {
-        val actor = sesionActual() ?: return "Inicia sesión."
-        if (actor.rol != RolDemo.RECURSOS_HUMANOS || !actor.accesoSensible) return "Se requiere autorización de RR. HH."
-        ReglasRevision.errorRevision(estado, motivo)?.let { return it }
-        val solicitudes = cargarSolicitudes()
-        val solicitud = elementos(solicitudes).firstOrNull {
-            it.optString("id") == id && it.optString("estado") == ReglasRevision.PENDIENTE
-        } ?: return "La solicitud ya fue revisada."
-        val cuentas = cargarCuentas()
-        if (estado == ReglasRevision.APROBADO) {
-            val titular = elementos(cuentas).firstOrNull {
-                it.optString("id") == solicitud.optString("titularId")
-            } ?: return "Cuenta no encontrada."
-            val rut = solicitud.optString("rutSolicitado")
-            if (elementos(cuentas).any {
-                it.optString("id") != titular.optString("id") && normalizarRut(it.optString("rut")) == rut
-            }) return "El RUT ya se encuentra registrado."
-            if (titular.optString("nombre") != solicitud.optString("nombreAnterior") ||
-                titular.optString("rut") != solicitud.optString("rutAnterior")
-            ) return "Los datos vigentes cambiaron. Rechaza la solicitud con el motivo."
-            if (titular.optString("nombre") != solicitud.optString("nombreSolicitado")) {
-                titular.put("nombre", solicitud.optString("nombreSolicitado"))
-                titular.put("nombres", solicitud.optString("nombreSolicitado"))
-                titular.put("apellidoPaterno", "").put("apellidoMaterno", "")
-            }
-            titular.put("rut", rut)
-        }
-        solicitud.put("estado", estado).put("revisor", actor.nombre).put("revisorCorreo", actor.correo)
-            .put("fechaRevision", System.currentTimeMillis()).put("motivo", motivo.trim())
-        return guardarSolicitudes(solicitudes, cuentas)
-    }
-
-    private fun guardarSolicitudes(solicitudes: JSONArray, cuentas: JSONArray? = null): String? {
-        val editor = preferences.edit().putString("solicitudes_datos_oficiales", solicitudes.toString())
-        cuentas?.let { editor.putString("cuentas", it.toString()) }
-        if (!editor.commit()) return "No se pudo registrar la solicitud."
-        refrescar()
-        return null
-    }
-
-    private fun cargarSolicitudes(): JSONArray =
-        JSONArray(preferences.getString("solicitudes_datos_oficiales", "[]") ?: "[]")
 
     @Synchronized
     fun lecturaAvisos(): Long = sesionActual()?.let {
@@ -723,8 +670,6 @@ class AuthRepository(context: Context) {
 
     private fun elementos(array: JSONArray): List<JSONObject> =
         (0 until array.length()).mapNotNull { array.optJSONObject(it) }
-
-    private fun normalizarRut(rut: String) = rut.uppercase(Locale.ROOT).filter { it.isDigit() || it == 'K' }
 
     private fun hash(clave: String, salt: ByteArray): ByteArray {
         val spec = PBEKeySpec(clave.toCharArray(), salt, 120_000, 256)

@@ -3,172 +3,276 @@ package cl.duoc.cmqsalud.ui.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DateRange
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.DateRangePicker
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SecondaryScrollableTabRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cl.duoc.cmqsalud.data.RolDemo
-import cl.duoc.cmqsalud.data.SolicitudDatosPersonales
-import cl.duoc.cmqsalud.data.UsuarioDemo
+import cl.duoc.cmqsalud.model.FiltroSeguimiento
 import cl.duoc.cmqsalud.model.ReglasRevision
 import cl.duoc.cmqsalud.ui.components.AdminPanelHeader
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
+import kotlinx.coroutines.launch
 import java.text.DateFormat
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Date
 
+private enum class SeccionSeguimiento(val etiqueta: String, val vacio: String) {
+    REVISAR("Por revisar", "No tienes documentos por revisar."),
+    MOVIMIENTOS("Movimientos", "Todavía no hay movimientos de documentos."),
+    CORRECCIONES("Correcciones", "Todavía no hay correcciones documentales."),
+    RESULTADOS("Resultados", "Todavía no hay decisiones sobre tus documentos.")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SeguimientoScreen(
-    usuario: UsuarioDemo,
+    cuenta: String,
+    rol: RolDemo,
     authViewModel: AuthViewModel,
     documentos: DocumentoViewModel,
     onDocumento: (Int) -> Unit,
     onVolver: () -> Unit
 ) {
-    val datos by authViewModel.solicitudesDatos.collectAsStateWithLifecycle(initialValue = emptyList())
-    val seguimiento by documentos.seguimiento.collectAsStateWithLifecycle(initialValue = emptyList())
-    val decisiones by documentos.decisionesDocumento.collectAsStateWithLifecycle(initialValue = emptyList())
     val pendientes by documentos.documentosPorRevisar.collectAsStateWithLifecycle(initialValue = emptyList())
     val movimientos by documentos.movimientos.collectAsStateWithLifecycle(initialValue = emptyList())
-    val autenticacion by authViewModel.estado.collectAsStateWithLifecycle()
-    var revisar by remember { mutableStateOf<SolicitudDatosPersonales?>(null) }
-    val revisorDatos = usuario.rol == RolDemo.RECURSOS_HUMANOS && usuario.accesoSensible
-    LaunchedEffect(usuario.id) { authViewModel.marcarAvisosVistos() }
+    val correcciones by documentos.seguimiento.collectAsStateWithLifecycle(initialValue = emptyList())
+    val decisiones by documentos.decisionesDocumento.collectAsStateWithLifecycle(initialValue = emptyList())
+    var seccion by rememberSaveable {
+        mutableStateOf(when (rol) {
+            RolDemo.RECURSOS_HUMANOS, RolDemo.JEFATURA -> SeccionSeguimiento.REVISAR
+            else -> SeccionSeguimiento.MOVIMIENTOS
+        })
+    }
+    var busqueda by rememberSaveable { mutableStateOf("") }
+    var desdeDia by rememberSaveable { mutableStateOf<Long?>(null) }
+    var hastaDia by rememberSaveable { mutableStateOf<Long?>(null) }
+    var elegirFechas by rememberSaveable { mutableStateOf(false) }
+    val desde = desdeDia?.let(LocalDate::ofEpochDay)
+    val hasta = hastaDia?.let(LocalDate::ofEpochDay)
+    val filtro = remember(busqueda, desde, hasta) { FiltroSeguimiento(busqueda, desde, hasta) }
+    val filtrando = busqueda.isNotBlank() || desde != null
+    val lista = rememberLazyListState()
+    val ambito = rememberCoroutineScope()
+    val foco = LocalFocusManager.current
+    fun volverAlInicioDeLista() { ambito.launch { lista.scrollToItem(0) } }
 
-    Scaffold(topBar = { AdminPanelHeader("Seguimiento y avisos", "Solicitudes y resultados", onVolver) }) { innerPadding ->
-        LazyColumn(
-            Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            if (pendientes.isNotEmpty()) item {
-                Text("Documentos por revisar", style = MaterialTheme.typography.titleLarge)
+    LaunchedEffect(cuenta) { authViewModel.marcarAvisosVistos() }
+
+    Scaffold(topBar = { AdminPanelHeader("Seguimiento y avisos", "Solicitudes y resultados", onVolver) }) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            SecondaryScrollableTabRow(selectedTabIndex = seccion.ordinal, edgePadding = 0.dp) {
+                SeccionSeguimiento.entries.forEach { opcion ->
+                    Tab(selected = seccion == opcion, onClick = {
+                        foco.clearFocus()
+                        seccion = opcion
+                        volverAlInicioDeLista()
+                    }, text = { Text(opcion.etiqueta, maxLines = 1) })
+                }
             }
-            items(pendientes, key = { "pendiente_${it.id}" }) { documento ->
-                Card(onClick = { onDocumento(documento.id) }, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(documento.nombre, style = MaterialTheme.typography.titleMedium)
-                        Text("${documento.tipo} · Pendiente de revisión", color = MaterialTheme.colorScheme.primary)
-                        Text("Registrado el ${fecha(documento.fechaCarga)}", style = MaterialTheme.typography.bodySmall)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = busqueda,
+                    onValueChange = { busqueda = it; volverAlInicioDeLista() },
+                    modifier = Modifier.weight(1f),
+                    label = { Text("Buscar por nombre") },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                    trailingIcon = {
+                        if (busqueda.isNotEmpty()) IconButton(onClick = {
+                            busqueda = ""
+                            volverAlInicioDeLista()
+                        }) { Icon(Icons.Outlined.Close, contentDescription = "Limpiar búsqueda") }
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { foco.clearFocus() })
+                )
+                OutlinedButton(onClick = { foco.clearFocus(); elegirFechas = true }) {
+                    Icon(Icons.Outlined.DateRange, contentDescription = null, modifier = Modifier.padding(end = 4.dp))
+                    Text("Fechas")
+                }
+            }
+            if (desde != null) {
+                val formato = DateTimeFormatter.ofPattern("dd/MM/yyyy")
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val rango = if (hasta == null || desde == hasta) desde.format(formato)
+                    else "${desde.format(formato)} – ${hasta.format(formato)}"
+                    Text(rango, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                    TextButton(onClick = {
+                        desdeDia = null
+                        hastaDia = null
+                        volverAlInicioDeLista()
+                    }) { Text("Quitar fechas") }
+                }
+            }
+
+            LazyColumn(
+                Modifier.fillMaxWidth().weight(1f),
+                state = lista,
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                val vacio = if (filtrando) "No hay registros que coincidan con los filtros." else seccion.vacio
+                when (seccion) {
+                    SeccionSeguimiento.REVISAR -> {
+                        val visibles = pendientes.filter {
+                            filtro.coincideNombre(it.nombre, it.funcionario) && filtro.coincideFecha(it.fechaCarga)
+                        }
+                        if (visibles.isEmpty()) item { Text(vacio) }
+                        items(visibles, key = { "pendiente_${it.id}" }) { documento ->
+                            RegistroSeguimiento(documento.nombre, "${documento.tipo} · Pendiente de revisión",
+                                "Registrado el ${fecha(documento.fechaCarga)}", abrir = { onDocumento(documento.id) })
+                        }
                     }
-                }
-            }
-            if (movimientos.isNotEmpty()) item {
-                Text("Movimientos de documentos", style = MaterialTheme.typography.titleLarge)
-            }
-            items(movimientos, key = { "movimiento_${it.id}" }) { movimiento ->
-                val contenido: @Composable () -> Unit = {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(movimiento.nombre, style = MaterialTheme.typography.titleMedium)
-                        Text(movimiento.mensaje, color = MaterialTheme.colorScheme.primary)
-                        Text(fecha(movimiento.fecha), style = MaterialTheme.typography.bodySmall)
+                    SeccionSeguimiento.MOVIMIENTOS -> {
+                        val visibles = movimientos.filter { filtro.coincideNombre(it.nombre) && filtro.coincideFecha(it.fecha) }
+                        if (movimientos.size >= 50) item {
+                            Text("50 movimientos recientes", style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (visibles.isEmpty()) item { Text(vacio) }
+                        items(visibles, key = { "movimiento_${it.id}" }) { movimiento ->
+                            RegistroSeguimiento(movimiento.nombre, movimiento.mensaje, fecha(movimiento.fecha),
+                                abrir = if (movimiento.disponible) ({ onDocumento(movimiento.documentoId) }) else null)
+                        }
                     }
-                }
-                if (movimiento.disponible) {
-                    Card(onClick = { onDocumento(movimiento.documentoId) }, modifier = Modifier.fillMaxWidth(),
-                        content = { contenido() })
-                } else {
-                    Card(Modifier.fillMaxWidth(), content = { contenido() })
-                }
-            }
-            item { Text("Correcciones documentales", style = MaterialTheme.typography.titleLarge) }
-            if (seguimiento.isEmpty()) item { Text("No hay correcciones documentales en tu bandeja.") }
-            items(seguimiento, key = { "documento_${it.cambio.id}" }) { item ->
-                val cambio = item.cambio
-                Card(onClick = { onDocumento(item.documento.id) }, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                        Text(cambio.propuesta.nombre, style = MaterialTheme.typography.titleMedium)
-                        Text(if (cambio.estado == ReglasRevision.PENDIENTE) "Pendiente de revisión" else "Resultado: ${cambio.estado}",
-                            color = MaterialTheme.colorScheme.primary)
-                        Text("Solicitó ${cambio.solicitanteNombre} · ${fecha(cambio.fechaSolicitud)}",
-                            style = MaterialTheme.typography.bodySmall)
-                        cambio.fechaRevision?.let { Text("Revisó ${cambio.revisorNombre} · ${fecha(it)}") }
-                        if (cambio.motivo.isNotBlank()) Text("Motivo: ${cambio.motivo}")
-                        Text("Ver documento y versiones", style = MaterialTheme.typography.labelLarge)
+                    SeccionSeguimiento.CORRECCIONES -> {
+                        val visibles = correcciones.filter { (documento, cambio) ->
+                            filtro.coincideNombre(cambio.propuesta.nombre, documento.nombre, cambio.anterior.nombre) &&
+                                (filtro.coincideFecha(cambio.fechaSolicitud) || cambio.fechaRevision?.let(filtro::coincideFecha) == true)
+                        }
+                        if (visibles.isEmpty()) item { Text(vacio) }
+                        items(visibles, key = { "correccion_${it.cambio.id}" }) { (documento, cambio) ->
+                            val estado = if (cambio.estado == ReglasRevision.PENDIENTE) "Pendiente de revisión"
+                            else "Resultado: ${cambio.estado}"
+                            RegistroSeguimiento(cambio.propuesta.nombre, estado,
+                                "Solicitó ${cambio.solicitanteNombre} · ${fecha(cambio.fechaSolicitud)}",
+                                abrir = { onDocumento(documento.id) }) {
+                                cambio.fechaRevision?.let { Text("Revisó ${cambio.revisorNombre} · ${fecha(it)}") }
+                                if (cambio.motivo.isNotBlank()) Text("Motivo: ${cambio.motivo}")
+                            }
+                        }
                     }
-                }
-            }
-            if (decisiones.isNotEmpty()) item {
-                Text("Decisiones del documento", style = MaterialTheme.typography.titleLarge)
-            }
-            items(decisiones, key = { "decision_${it.id}" }) { documento ->
-                Card(onClick = { onDocumento(documento.id) }, modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(documento.nombre, style = MaterialTheme.typography.titleMedium)
-                        Text("Resultado: ${documento.estado}", color = MaterialTheme.colorScheme.primary)
-                        documento.fechaRevision?.let { Text("Revisó ${documento.revisadoPor} · ${fecha(it)}") }
-                        if (documento.observacionRevision.isNotBlank()) Text(documento.observacionRevision)
-                    }
-                }
-            }
-            item { Text("Datos personales oficiales", style = MaterialTheme.typography.titleLarge) }
-            if (datos.isEmpty()) item { Text("No hay solicitudes de cambio de datos oficiales.") }
-            items(datos, key = { it.id }) { solicitud ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(solicitud.titular, style = MaterialTheme.typography.titleMedium)
-                        Text(if (solicitud.estado == ReglasRevision.PENDIENTE) "Pendiente de revisión" else "Resultado: ${solicitud.estado}")
-                        if (solicitud.nombreAnterior != solicitud.nombreSolicitado)
-                            Text("Nombre: ${solicitud.nombreAnterior} → ${solicitud.nombreSolicitado}")
-                        if (solicitud.rutAnterior != solicitud.rutSolicitado)
-                            Text("RUT: ${solicitud.rutAnterior} → ${solicitud.rutSolicitado}")
-                        Text("Solicitud del ${fecha(solicitud.fecha)}", style = MaterialTheme.typography.bodySmall)
-                        if (solicitud.fechaRevision > 0L)
-                            Text("Revisó ${solicitud.revisor} · ${fecha(solicitud.fechaRevision)}")
-                        if (solicitud.motivo.isNotBlank()) Text("Motivo: ${solicitud.motivo}")
-                        if (revisorDatos && solicitud.estado == ReglasRevision.PENDIENTE) {
-                            OutlinedButton(onClick = { revisar = solicitud }) { Text("Resolver solicitud") }
+                    SeccionSeguimiento.RESULTADOS -> {
+                        val visibles = decisiones.filter {
+                            filtro.coincideNombre(it.nombre, it.funcionario) &&
+                                filtro.coincideFecha(it.fechaRevision ?: it.fechaModificacion)
+                        }
+                        if (visibles.isEmpty()) item { Text(vacio) }
+                        items(visibles, key = { "resultado_${it.id}" }) { documento ->
+                            val revision = documento.fechaRevision?.let { "Revisó ${documento.revisadoPor} · ${fecha(it)}" }
+                            RegistroSeguimiento(documento.nombre, "Resultado: ${documento.estado}", revision,
+                                abrir = { onDocumento(documento.id) }) {
+                                if (documento.observacionRevision.isNotBlank()) Text(documento.observacionRevision)
+                            }
                         }
                     }
                 }
             }
         }
     }
-    revisar?.let { solicitud ->
-        var motivo by remember(solicitud.id) { mutableStateOf("") }
-        var error by remember(solicitud.id) { mutableStateOf<String?>(null) }
-        fun resolver(resultado: String) {
-            authViewModel.revisarDatos(solicitud.id, resultado, motivo) {
-                if (it == null) revisar = null else error = it
-            }
+    if (elegirFechas) {
+        ElegirFechasSeguimiento(desde, hasta, onCerrar = { elegirFechas = false }) { inicio, fin ->
+            desdeDia = inicio.toEpochDay()
+            hastaDia = fin.toEpochDay()
+            elegirFechas = false
+            volverAlInicioDeLista()
         }
-        AlertDialog(
-            onDismissRequest = { if (!autenticacion.procesando) revisar = null },
-            title = { Text("Revisar datos oficiales") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(motivo, { motivo = it.take(500); error = null },
-                        label = { Text("Motivo del rechazo u observación") })
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    TextButton(enabled = !autenticacion.procesando, onClick = { resolver(ReglasRevision.RECHAZADO) }) {
-                        Text("Rechazar")
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = !autenticacion.procesando, onClick = { resolver(ReglasRevision.APROBADO) }) { Text("Aprobar") }
-            },
-            dismissButton = { TextButton(onClick = { revisar = null }) { Text("Cancelar") } }
-        )
     }
 }
+
+@Composable
+private fun RegistroSeguimiento(
+    titulo: String, estado: String, detalleFecha: String?, abrir: (() -> Unit)?,
+    detalle: @Composable () -> Unit = {}
+) {
+    val contenido: @Composable () -> Unit = {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(titulo, style = MaterialTheme.typography.titleMedium)
+            Text(estado, color = MaterialTheme.colorScheme.primary)
+            detalleFecha?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            detalle()
+        }
+    }
+    if (abrir != null) Card(onClick = abrir, modifier = Modifier.fillMaxWidth()) { contenido() }
+    else Card(Modifier.fillMaxWidth()) { contenido() }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ElegirFechasSeguimiento(
+    desde: LocalDate?, hasta: LocalDate?, onCerrar: () -> Unit, onAplicar: (LocalDate, LocalDate) -> Unit
+) {
+    val estado = rememberDateRangePickerState(
+        initialSelectedStartDateMillis = desde?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli(),
+        initialSelectedEndDateMillis = hasta?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli()
+    )
+    Dialog(onDismissRequest = onCerrar, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.safeDrawingPadding()) {
+                Text("Filtrar por fechas", Modifier.padding(start = 24.dp, top = 20.dp),
+                    style = MaterialTheme.typography.titleLarge)
+                DateRangePicker(estado, modifier = Modifier.weight(1f), title = null)
+                Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                    TextButton(onClick = onCerrar) { Text("Cancelar") }
+                    Button(enabled = estado.selectedStartDateMillis != null, onClick = {
+                        estado.selectedStartDateMillis?.let { inicio ->
+                            onAplicar(diaDeCalendario(inicio), diaDeCalendario(estado.selectedEndDateMillis ?: inicio))
+                        }
+                    }) { Text("Aplicar") }
+                }
+            }
+        }
+    }
+}
+
+private fun diaDeCalendario(milis: Long): LocalDate = Instant.ofEpochMilli(milis).atOffset(ZoneOffset.UTC).toLocalDate()
 
 private fun fecha(timestamp: Long) = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(timestamp))

@@ -50,10 +50,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cl.duoc.cmqsalud.data.CuentaAdministrable
+import cl.duoc.cmqsalud.data.DatosOficialesCuenta
 import androidx.compose.material3.Button
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import cl.duoc.cmqsalud.data.RolDemo
+import cl.duoc.cmqsalud.model.RegionesComunasChile
 import cl.duoc.cmqsalud.ui.components.AdminPanelHeader
 import cl.duoc.cmqsalud.viewmodel.AccionAdmin
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
@@ -74,6 +76,7 @@ fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrir
 
     var editarPermisos by remember { mutableStateOf<CuentaAdministrable?>(null) }
     var editarCorreo by remember { mutableStateOf<CuentaAdministrable?>(null) }
+    var editarDatos by remember { mutableStateOf<CuentaAdministrable?>(null) }
     var publicarCuentas by remember { mutableStateOf(false) }
 
     LaunchedEffect(autenticacion.usuario?.correo) { viewModel.actualizarCuentasAdmin() }
@@ -174,7 +177,8 @@ fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrir
                     procesando = admin.procesando,
                     onAccion = { confirmacion = ConfirmacionAdmin(cuenta, it) },
                     onEditarPermisos = { editarPermisos = cuenta },
-                    onEditarCorreo = { editarCorreo = cuenta }
+                    onEditarCorreo = { editarCorreo = cuenta },
+                    onEditarDatos = { editarDatos = cuenta }
                 )
             }
             item {
@@ -307,6 +311,63 @@ fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrir
             dismissButton = { TextButton(enabled = !procesando, onClick = { editarCorreo = null }) { Text("Cancelar") } }
         )
     }
+    editarDatos?.let { cuenta ->
+        EditarDatosCuenta(cuenta, autenticacion.procesando, onCerrar = { editarDatos = null }) { datos, resultado ->
+            viewModel.actualizarDatosOficiales(cuenta.correo, datos, resultado)
+        }
+    }
+}
+
+@Composable
+private fun EditarDatosCuenta(
+    cuenta: CuentaAdministrable,
+    procesando: Boolean,
+    onCerrar: () -> Unit,
+    onGuardar: (DatosOficialesCuenta, (String?) -> Unit) -> Unit
+) {
+    val original = cuenta.datos
+    var nombres by rememberSaveable { mutableStateOf(original.nombres) }
+    var paterno by rememberSaveable { mutableStateOf(original.apellidoPaterno) }
+    var materno by rememberSaveable { mutableStateOf(original.apellidoMaterno) }
+    var rut by rememberSaveable { mutableStateOf(original.rut) }
+    var region by rememberSaveable { mutableStateOf(original.region) }
+    var comuna by rememberSaveable { mutableStateOf(original.comuna) }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+    val datos = original.copy(nombres = nombres, apellidoPaterno = paterno, apellidoMaterno = materno,
+        rut = rut, region = region, comuna = comuna)
+    AlertDialog(
+        onDismissRequest = { if (!procesando) onCerrar() },
+        title = { Text("Editar datos de la cuenta") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(cuenta.correo, style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(nombres, { nombres = it; error = null }, label = { Text("Nombres") },
+                    enabled = !procesando, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(paterno, { paterno = it; error = null }, label = { Text("Apellido paterno") },
+                    enabled = !procesando, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(materno, { materno = it; error = null }, label = { Text("Apellido materno") },
+                    enabled = !procesando, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(rut, { rut = it; error = null }, label = { Text("RUT ficticio") },
+                    enabled = !procesando, singleLine = true, modifier = Modifier.fillMaxWidth())
+                SelectorUbicacion(region, "Región", RegionesComunasChile.regiones, error = null,
+                    habilitado = !procesando, onSeleccion = {
+                        if (region != it) { region = it; comuna = "" }
+                        error = null
+                    })
+                SelectorUbicacion(comuna, "Comuna", RegionesComunasChile.comunasDe(region), error = null,
+                    habilitado = !procesando && region.isNotBlank(), onSeleccion = { comuna = it; error = null })
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !procesando && datos != original, onClick = {
+                onGuardar(datos) { resultado ->
+                    if (resultado == null) onCerrar() else error = resultado
+                }
+            }) { Text("Guardar datos") }
+        },
+        dismissButton = { TextButton(enabled = !procesando, onClick = onCerrar) { Text("Cancelar") } }
+    )
 }
 
 @Composable
@@ -329,7 +390,8 @@ private fun CuentaAdminCard(
     procesando: Boolean,
     onAccion: (AccionAdmin) -> Unit,
     onEditarPermisos: () -> Unit,
-    onEditarCorreo: () -> Unit
+    onEditarCorreo: () -> Unit,
+    onEditarDatos: () -> Unit
 ) {
     var expandida by rememberSaveable(cuenta.correo) { mutableStateOf(false) }
     Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
@@ -360,9 +422,10 @@ private fun CuentaAdminCard(
             }
             if (cuenta.cargo.isNotBlank()) Text(cuenta.cargo, style = MaterialTheme.typography.bodyMedium)
             if (esPropia) {
-                Text("Tu cuenta está protegida frente a cambios administrativos.",
+                Text("Tu correo y tus permisos están protegidos.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                TextButton(onClick = onEditarDatos, enabled = !procesando) { Text("Editar datos") }
             } else {
                 TextButton(onClick = { expandida = !expandida }, enabled = !procesando) {
                     Text(if (expandida) "Ocultar opciones" else "Administrar esta cuenta")
@@ -383,6 +446,7 @@ private fun CuentaAdminCard(
                             modifier = Modifier.weight(1f)) { Text("Editar permisos") }
                     }
                     TextButton(onClick = onEditarCorreo, enabled = !procesando) { Text("Cambiar correo") }
+                    TextButton(onClick = onEditarDatos, enabled = !procesando) { Text("Editar datos") }
                 }
             }
         }

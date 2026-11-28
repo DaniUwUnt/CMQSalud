@@ -33,6 +33,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         recibirAviso(intent)
+        AvisosAndroid(applicationContext).retirarIndicadorAnterior()
 
         val database = CMQDatabase.getInstance(applicationContext)
         LimpiezaPapelera.programar(applicationContext)

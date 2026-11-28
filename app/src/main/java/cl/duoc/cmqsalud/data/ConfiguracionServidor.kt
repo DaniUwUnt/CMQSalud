@@ -30,10 +30,10 @@ class ConfiguracionServidor(context: Context) {
     private val inicial = BuildConfig.CATALOGO_BASE_URL.ifBlank {
         if (BuildConfig.DEBUG && Build.HARDWARE in setOf("ranchu", "goldfish")) EMULADOR else ""
     }
-    private val _url = MutableStateFlow(cargarUrl())
+    private val _url = MutableStateFlow(leerUrl())
     val url = _url.asStateFlow()
 
-    private fun cargarUrl(): String {
+    internal fun leerUrl(): String {
         if (salaPreparada.isNotBlank() && preferencias.getString("sala_preparada", null) != salaPreparada) {
             preferencias.edit().putString("sala_preparada", salaPreparada).putString("base", salaPreparada).apply()
             return salaPreparada

@@ -26,7 +26,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.Button
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.Icons
@@ -36,7 +35,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import cl.duoc.cmqsalud.model.RegionesComunasChile
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -48,7 +46,6 @@ import androidx.core.content.ContextCompat
 import cl.duoc.cmqsalud.ui.components.AppHeader
 import cl.duoc.cmqsalud.ui.components.AvatarPerfil
 import cl.duoc.cmqsalud.data.RolDemo
-import cl.duoc.cmqsalud.notificaciones.AvisosAndroid
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
 
 @Composable
@@ -59,11 +56,8 @@ fun PerfilScreen(
     rolEquipo: RolDemo? = null
 ) {
     var perfil by remember { mutableStateOf(viewModel.perfilActual()) }
-    var region by remember { mutableStateOf(perfil?.region.orEmpty()) }
-    var comuna by remember { mutableStateOf(perfil?.comuna.orEmpty()) }
     var mensaje by remember { mutableStateOf<String?>(null) }
     var editar by remember { mutableStateOf(false) }
-    var oficial by remember { mutableStateOf(false) }
     var consentimiento by remember { mutableStateOf(false) }
     var confirmarQuitarFoto by remember { mutableStateOf(false) }
     var mensajeFoto by remember { mutableStateOf<String?>(null) }
@@ -146,38 +140,7 @@ fun PerfilScreen(
                         }
                     }
                 }
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Mi región y comuna", style = MaterialTheme.typography.titleMedium)
-                        Text("Puedes completar este dato aunque tu cuenta sea de una versión anterior.",
-                            style = MaterialTheme.typography.bodySmall)
-                        SelectorUbicacion(
-                            valor = region, titulo = "Región",
-                            opciones = RegionesComunasChile.regiones,
-                            error = null,
-                            onSeleccion = { region = it; comuna = ""; mensaje = null }
-                        )
-                        SelectorUbicacion(
-                            valor = comuna, titulo = "Comuna",
-                            opciones = RegionesComunasChile.comunasDe(region),
-                            error = null, habilitado = region.isNotBlank(),
-                            onSeleccion = { comuna = it; mensaje = null }
-                        )
-                        Button(
-                            onClick = {
-                                viewModel.actualizarUbicacion(region, comuna) { error ->
-                                    mensaje = error ?: "Ubicación guardada correctamente."
-                                    if (error == null) perfil = viewModel.perfilActual()
-                                }
-                            },
-                            enabled = RegionesComunasChile.comunaValida(region, comuna),
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("Guardar ubicación") }
-                        mensaje?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
-                    }
-                }
                 OutlinedButton(onClick = { editar = true }, modifier = Modifier.fillMaxWidth()) { Text("Editar contacto") }
-                OutlinedButton(onClick = { oficial = true }, modifier = Modifier.fillMaxWidth()) { Text("Solicitar corrección de nombre o RUT") }
                 OutlinedButton(onClick = onSeguimiento, modifier = Modifier.fillMaxWidth()) { Text("Ver seguimiento y avisos") }
                 mensaje?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
                 Text("Las cuentas antiguas pueden tener datos pendientes. Usa información ficticia en el piloto.",
@@ -222,43 +185,36 @@ fun PerfilScreen(
         )
     }
     val actual = perfil
-    if (actual != null && (editar || oficial)) {
-        var nombreCompleto by remember { mutableStateOf(autenticacion.usuario?.nombre.orEmpty()) }
-        var segundoCampo by remember(editar) { mutableStateOf(if (editar) actual.celular else actual.rut) }
+    if (actual != null && editar) {
+        var celular by remember { mutableStateOf(actual.celular) }
         var fijo by remember { mutableStateOf(actual.fijo) }
         var error by remember { mutableStateOf<String?>(null) }
-        fun cerrar() { editar = false; oficial = false }
-        fun resultado(respuesta: String?) {
-            if (respuesta != null) error = respuesta
-            else {
-                if (editar) perfil = viewModel.perfilActual()
-                mensaje = if (editar) "Contacto actualizado." else "Solicitud enviada a Recursos Humanos."
-                cerrar()
-            }
-        }
         AlertDialog(
-            onDismissRequest = { if (!autenticacion.procesando) cerrar() },
-            title = { Text(if (editar) "Editar contacto" else "Corregir datos oficiales") },
+            onDismissRequest = { if (!autenticacion.procesando) editar = false },
+            title = { Text("Editar contacto") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Text(if (editar) "Para cambiar el correo de ingreso, contacta al administrador del sistema."
-                        else "Los datos vigentes se mantienen mientras Recursos Humanos revisa la solicitud.")
-                    if (!editar) OutlinedTextField(nombreCompleto, { nombreCompleto = it; error = null },
-                        label = { Text("Nombre completo") }, singleLine = true)
-                    OutlinedTextField(segundoCampo, { segundoCampo = it; error = null },
-                        label = { Text(if (editar) "Celular (+569)" else "RUT ficticio") }, singleLine = true)
-                    if (editar) OutlinedTextField(fijo, { fijo = it; error = null },
+                    Text("Para cambiar el correo de ingreso, contacta al administrador del sistema.")
+                    OutlinedTextField(celular, { celular = it; error = null },
+                        label = { Text("Celular (+569)") }, singleLine = true)
+                    OutlinedTextField(fijo, { fijo = it; error = null },
                         label = { Text("Fijo opcional (+56)") }, singleLine = true)
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },
             confirmButton = {
                 TextButton(enabled = !autenticacion.procesando, onClick = {
-                    if (editar) viewModel.guardarContacto(segundoCampo, fijo, ::resultado)
-                    else viewModel.solicitarDatos(nombreCompleto, segundoCampo, ::resultado)
-                }) { Text(if (editar) "Guardar contacto" else "Enviar a revisión") }
+                    viewModel.guardarContacto(celular, fijo) { respuesta ->
+                        error = respuesta
+                        if (respuesta == null) {
+                            perfil = viewModel.perfilActual()
+                            mensaje = "Contacto actualizado."
+                            editar = false
+                        }
+                    }
+                }) { Text("Guardar contacto") }
             },
-            dismissButton = { TextButton(enabled = !autenticacion.procesando, onClick = ::cerrar) { Text("Cancelar") } }
+            dismissButton = { TextButton(enabled = !autenticacion.procesando, onClick = { editar = false }) { Text("Cancelar") } }
         )
     }
 }
@@ -274,7 +230,7 @@ private fun PreferenciasNotificaciones(activas: Boolean, onCambio: (Boolean) -> 
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Notificaciones", style = MaterialTheme.typography.titleMedium)
-            Text("Recibe avisos de documentos de este dispositivo y mensajes del grupo compartido, también en segundo plano para el chat.",
+            Text("Recibe avisos de mensajes nuevos y novedades documentales. En segundo plano, Android puede demorar la entrega.",
                 style = MaterialTheme.typography.bodyMedium)
             OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
                 if (activas) {
@@ -291,11 +247,6 @@ private fun PreferenciasNotificaciones(activas: Boolean, onCambio: (Boolean) -> 
                     revisarPermiso = true
                 }
             }) { Text(if (activas) "Desactivar notificaciones" else "Activar notificaciones") }
-            if (activas) {
-                TextButton(onClick = { context.startActivity(AvisosAndroid(context).ajustesIndicador()) }) {
-                    Text("Ajustes del indicador")
-                }
-            }
             if (revisarPermiso) {
                 Text("Permite los avisos de CMQ Salud en los ajustes de Android.", style = MaterialTheme.typography.bodySmall)
                 TextButton(onClick = {

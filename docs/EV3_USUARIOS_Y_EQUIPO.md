@@ -1,4 +1,4 @@
-# CMQ Salud 1.10.1-ev3
+# CMQ Salud 1.10.2-ev3
 
 ## Cuentas y alcance de la evaluación
 
@@ -17,6 +17,8 @@ IT3 pide conectar una función real de la app a un endpoint GET y mostrar carga,
 7. En **Nuevo → Adjuntos**, puedes combinar fotos de cámara, imágenes y PDF en cualquier orden. El catálogo se consulta al abrir el formulario. En una sala con acceso documental, **Guardar documento** registra el original en el grupo y aparece en **Documentos** de las cuentas autorizadas. El detalle permite abrir los archivos, exportar PDF y consultar las versiones.
 8. En el primer ingreso de la cuenta, elige si quieres recibir avisos. Puedes cambiarlo en **Mi perfil → Notificaciones**. El aviso del chat muestra autor, texto y hora del mensaje más reciente y abre **Equipo**. El aviso documental abre **Seguimiento y avisos**.
 9. En **Panel de administración → Administrar esta cuenta → Cambiar correo**, el administrador puede corregir el correo de ingreso de otra cuenta. El cambio mantiene su identificador y queda registrado en el historial de cuentas. **Mi perfil → Editar contacto** permite editar los teléfonos.
+10. El administrador puede corregir nombre, RUT ficticio, región y comuna desde **Editar datos** en el panel. Los cambios se guardan en las cuentas de esa instalación y quedan en el historial de cuentas. En **Mi perfil**, estos datos son de consulta.
+11. **Seguimiento y avisos** permite saltar entre **Por revisar**, **Movimientos**, **Correcciones** y **Resultados**. La búsqueda y el rango de fechas se aplican a la sección abierta. Los rangos incluyen ambos días y usan la hora del dispositivo. En Correcciones, el filtro considera la fecha de solicitud y la de revisión. Movimientos consulta hasta los 50 movimientos recientes disponibles para cada rol.
 
 El acceso rápido requiere biometría fuerte compatible y ya configurada. Android verifica la huella u otra modalidad fuerte enrolada. La app usa una clave de Android Keystore que requiere esa comprobación para cada operación. Cualquier biometría fuerte inscrita en el dispositivo puede autorizarla, por lo que se ofrece con consentimiento para un equipo personal.
 
@@ -56,7 +58,7 @@ py -3 api_demo/servidor.py --equipo-db sala_ev3.sqlite3 --administrar-cuentas --
 
 La invitación vence en 20 minutos y reserva un cupo por cuenta. El servidor obtiene el nombre, el rol y los permisos de la cuenta autenticada. Si la misma cuenta se conecta desde otro teléfono, pasa a usar el vínculo de ese dispositivo. Al cerrar sesión o pasar la app a segundo plano se intenta avisar la desconexión. Si se interrumpe la red antes de que llegue, la última presencia vence a los 35 segundos. Con la app abierta, el directorio y el chat se consultan aproximadamente cada 2,5 segundos más el tiempo de respuesta de la red.
 
-Al activar las notificaciones y unirse a un grupo, Android muestra el indicador **Avisos del chat activos** para la recepción en segundo plano. En versiones compatibles puedes descartarlo deslizándolo. Si prefieres ocultar el indicador siempre, abre **Mi perfil → Notificaciones → Ajustes del indicador** y desactiva la categoría **Indicador de recepción en segundo plano**. Los mensajes del equipo y los avisos documentales tienen sus propias categorías. Al cerrar sesión se detiene la recepción de esa cuenta.
+CMQ Salud publica avisos cuando detecta mensajes nuevos o novedades documentales. Con la app abierta, usa las consultas de Equipo y Documentos. En segundo plano, Android programa una consulta al salir y revisiones periódicas con WorkManager. El intervalo periódico mínimo es de 15 minutos y Android puede demorar la ejecución según la conexión y el ahorro de batería. Al cerrar sesión se cancelan las comprobaciones programadas.
 
 En un teléfono, **Nuevo → Tipo de documento** abre el catálogo local de inmediato. Si se pierde la conexión a un servidor configurado, el formulario muestra el error y presenta automáticamente las opciones locales permitidas para el rol.
 

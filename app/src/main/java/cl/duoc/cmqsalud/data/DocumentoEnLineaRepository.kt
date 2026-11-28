@@ -38,12 +38,10 @@ class DocumentoEnLineaRepository(
     suspend fun mantenerMesa() {
         while (currentCoroutineContext().isActive) {
             try {
-                val respuesta = api.observar(autorizacion(), _mesa.value?.version)
-                if (!respuesta.isSuccessful) throw HttpException(respuesta)
-                respuesta.body()?.let { _mesa.value = it }
+                val codigo = actualizarMesa(_mesa.value?.version)
                 _error.value = null
                 // Un 204 normalmente llega al finalizar la espera del servidor.
-                if (respuesta.code() == 204) delay(200L)
+                if (codigo == 204) delay(200L)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -60,6 +58,13 @@ class DocumentoEnLineaRepository(
                 delay(2_000L)
             }
         }
+    }
+
+    internal suspend fun actualizarMesa(version: String? = null): Int {
+        val respuesta = api.observar(autorizacion(), version)
+        if (!respuesta.isSuccessful) throw HttpException(respuesta)
+        respuesta.body()?.let { _mesa.value = it }
+        return respuesta.code()
     }
 
     override fun observarTodos() = mesa.map { datos ->

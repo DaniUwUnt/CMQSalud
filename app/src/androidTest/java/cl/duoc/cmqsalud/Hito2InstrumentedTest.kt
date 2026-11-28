@@ -17,6 +17,7 @@ import cl.duoc.cmqsalud.data.AlcanceDocumental
 import cl.duoc.cmqsalud.data.AuthRepository
 import cl.duoc.cmqsalud.data.CMQDatabase
 import cl.duoc.cmqsalud.data.ContratoDemo
+import cl.duoc.cmqsalud.data.DatosOficialesCuenta
 import cl.duoc.cmqsalud.data.DatosRegistroUsuario
 import cl.duoc.cmqsalud.data.DocumentoRepository
 import cl.duoc.cmqsalud.data.EquipoRepository
@@ -386,7 +387,7 @@ class Hito2InstrumentedTest {
     }
 
     @Test
-    fun contactoDirectoYDatosOficialesRevisadosMantienenTitular() = enMemoria { auth, db, archivos ->
+    fun contactoYEdicionAdministrativaMantienenElTitularDelDocumento() = enMemoria { auth, db, archivos ->
         crearCuentas(auth)
         val repo = DocumentoRepository(db, auth, archivos)
         ingresar(auth, RRHH)
@@ -405,25 +406,26 @@ class Hito2InstrumentedTest {
         assertEquals(correoNuevo, auth.sesionActual()?.correo)
         assertEquals(titular.id, auth.sesionActual()?.id)
         assertNotNull(repo.observarPorId(id).first())
-        assertNull(auth.solicitarDatos("Marta Vega Suárez", rut(51)))
-        assertEquals("Marta Vega", auth.sesionActual()?.nombre)
-        val solicitud = auth.solicitudesDatos().single()
-        ingresar(auth, DIEGO)
-        assertTrue(auth.solicitudesDatos().isEmpty())
-        assertNotNull(auth.revisarDatos(solicitud.id, ReglasRevision.APROBADO, ""))
+        val datos = DatosOficialesCuenta("Marta", "Suárez", "Ficticio", rut(51), "Valparaíso", "Viña del Mar")
+        assertNotNull(auth.actualizarDatosOficiales(correoNuevo, correoNuevo, datos))
         ingresar(auth, RRHH)
-        assertNull(auth.revisarDatos(solicitud.id, ReglasRevision.RECHAZADO, "Falta respaldo"))
+        assertNotNull(auth.actualizarDatosOficiales(RRHH, correoNuevo, datos))
+        assertNotNull(auth.actualizarDatosOficiales(SOPORTE, correoNuevo, datos))
+        ingresar(auth, SOPORTE)
+        val anteriores = auth.listarCuentas(SOPORTE).single { it.correo == correoNuevo }.datos
+        assertNotNull(auth.actualizarDatosOficiales(SOPORTE, correoNuevo, datos.copy(comuna = "Arica")))
+        assertNotNull(auth.actualizarDatosOficiales(SOPORTE, correoNuevo, datos.copy(rut = rut(4))))
+        assertEquals(anteriores, auth.listarCuentas(SOPORTE).single { it.correo == correoNuevo }.datos)
+        assertNull(auth.actualizarDatosOficiales(SOPORTE, correoNuevo, datos))
+        assertTrue(auth.listarAuditoria(SOPORTE).any { "región y comuna" in it.descripcion })
         ingresar(auth, correoNuevo)
-        assertEquals("Marta Vega", auth.sesionActual()?.nombre)
-        assertEquals("Falta respaldo", auth.solicitudesDatos().single().motivo)
-        assertNull(auth.solicitarDatos("Marta Vega Suárez", rut(51)))
-        val reenvio = auth.solicitudesDatos().first()
-        ingresar(auth, RRHH)
-        assertNull(auth.revisarDatos(reenvio.id, ReglasRevision.APROBADO, ""))
-        ingresar(auth, correoNuevo)
-        assertEquals("Marta Vega Suárez", auth.sesionActual()?.nombre)
-        assertEquals("Marta Vega Suárez", repo.observarPorId(id).first()?.funcionario)
-        assertEquals(2, auth.solicitudesDatos().size)
+        assertEquals("Marta Suárez", auth.sesionActual()?.nombre)
+        assertEquals(titular.id, auth.sesionActual()?.id)
+        assertEquals("Marta Suárez", repo.observarPorId(id).first()?.funcionario)
+        val perfil = requireNotNull(auth.perfilActual())
+        assertEquals("Valparaíso", perfil.region)
+        assertEquals("Viña del Mar", perfil.comuna)
+        assertEquals(cl.duoc.cmqsalud.model.ValidacionRut.normalizado(datos.rut), perfil.rut)
     }
 
     @Test

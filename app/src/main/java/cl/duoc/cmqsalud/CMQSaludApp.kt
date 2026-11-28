@@ -2,8 +2,10 @@ package cl.duoc.cmqsalud
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -28,7 +30,7 @@ import cl.duoc.cmqsalud.navigation.AppNavigation
 import cl.duoc.cmqsalud.navigation.AuthNavigation
 import cl.duoc.cmqsalud.notificaciones.AperturaAviso
 import cl.duoc.cmqsalud.notificaciones.AvisosAndroid
-import cl.duoc.cmqsalud.notificaciones.AvisosChatService
+import cl.duoc.cmqsalud.notificaciones.AvisosWorker
 import cl.duoc.cmqsalud.notificaciones.PermisoInicialAvisos
 import cl.duoc.cmqsalud.ui.components.ConfigurarServidorDialog
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
@@ -93,7 +95,7 @@ fun CMQSaludApp(
     val avisos = remember(contexto) { AvisosAndroid(contexto) }
     if (usuario == null) {
         LaunchedEffect(contexto) {
-            AvisosChatService.detener(contexto)
+            AvisosWorker.cancelar(contexto)
             avisos.limpiar()
         }
         AuthNavigation(viewModel = authViewModel, onAccesoRapido = { onBiometria(null) })
@@ -153,14 +155,21 @@ fun CMQSaludApp(
                 }
             }
         }
-        LaunchedEffect(lifecycle, servidor, usuario.id, remoto.miembroId, notificacionesActivas) {
-            if (remoto.miembroId != null && notificacionesActivas) {
-                lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                    if (avisos.permitidos()) AvisosChatService.iniciar(contexto, usuario.id)
-                    else AvisosChatService.detener(contexto)
+        DisposableEffect(lifecycle, contexto, servidor, usuario.id, miembro, notificacionesActivas) {
+            if (miembro != null && notificacionesActivas) {
+                AvisosWorker.programar(contexto)
+                val observador = LifecycleEventObserver { _, evento ->
+                    when (evento) {
+                        Lifecycle.Event.ON_START -> AvisosWorker.cancelarAlVolver(contexto)
+                        Lifecycle.Event.ON_STOP -> if (avisos.permitidos()) AvisosWorker.programarAlSalir(contexto)
+                        else -> Unit
+                    }
                 }
+                lifecycle.addObserver(observador)
+                onDispose { lifecycle.removeObserver(observador) }
             } else {
-                AvisosChatService.detener(contexto)
+                AvisosWorker.cancelar(contexto)
+                onDispose { }
             }
         }
         var mostrarServidor by rememberSaveable { mutableStateOf(false) }
