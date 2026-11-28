@@ -33,12 +33,17 @@ import kotlinx.coroutines.launch
 import retrofit2.HttpException
 
 class AvisosChatService : Service() {
+    private data class Recepcion(val cuenta: String, val servidor: String)
+
     private val ambito = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var tarea: Job? = null
+    private var recepcion: Recepcion? = null
+    private var ultimoInicio = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        ultimoInicio = startId
         val cuenta = intent?.getStringExtra(AvisosAndroid.EXTRA_CUENTA)
         val servidor = ConfiguracionServidor(applicationContext).url.value
         val avisos = AvisosAndroid(this)
@@ -47,12 +52,22 @@ class AvisosChatService : Service() {
             return START_NOT_STICKY
         }
 
+        val solicitada = Recepcion(cuenta, servidor)
+        // Volver a la app no republica el indicador que Android ya permitió descartar.
+        if (recepcion == solicitada && tarea?.isActive == true) return START_NOT_STICKY
+        recepcion = solicitada
+        tarea?.cancel()
         ServiceCompat.startForeground(this, AvisosAndroid.AVISO_SERVICIO, avisos.seguimientoChat(cuenta),
             if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING else 0)
-        tarea?.cancel()
         tarea = ambito.launch {
-            recibirEnSegundoPlano(cuenta, servidor, avisos)
-            stopSelf(startId)
+            try {
+                recibirEnSegundoPlano(cuenta, servidor, avisos)
+            } finally {
+                if (recepcion === solicitada) {
+                    recepcion = null
+                    stopSelf(ultimoInicio)
+                }
+            }
         }
         return START_NOT_STICKY
     }
@@ -109,6 +124,7 @@ class AvisosChatService : Service() {
     }
 
     override fun onDestroy() {
+        recepcion = null
         ambito.cancel()
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()

@@ -1,4 +1,4 @@
-# CMQ Salud 1.10.0-ev3
+# CMQ Salud 1.10.1-ev3
 
 ## Cuentas y alcance de la evaluación
 
@@ -56,7 +56,7 @@ py -3 api_demo/servidor.py --equipo-db sala_ev3.sqlite3 --administrar-cuentas --
 
 La invitación vence en 20 minutos y reserva un cupo por cuenta. El servidor obtiene el nombre, el rol y los permisos de la cuenta autenticada. Si la misma cuenta se conecta desde otro teléfono, pasa a usar el vínculo de ese dispositivo. Al cerrar sesión o pasar la app a segundo plano se intenta avisar la desconexión. Si se interrumpe la red antes de que llegue, la última presencia vence a los 35 segundos. Con la app abierta, el directorio y el chat se consultan aproximadamente cada 2,5 segundos más el tiempo de respuesta de la red.
 
-Al activar las notificaciones y unirse a un grupo, Android mantiene visible el indicador **Avisos del chat activos**. Recibe mensajes y avisos documentales autorizados mientras el servicio siga activo. Si Android agrupa los avisos, despliega el grupo de notificaciones para abrir el aviso individual. Al cerrar sesión se detiene la recepción de esa cuenta.
+Al activar las notificaciones y unirse a un grupo, Android muestra el indicador **Avisos del chat activos** para la recepción en segundo plano. En versiones compatibles puedes descartarlo deslizándolo. Si prefieres ocultar el indicador siempre, abre **Mi perfil → Notificaciones → Ajustes del indicador** y desactiva la categoría **Indicador de recepción en segundo plano**. Los mensajes del equipo y los avisos documentales tienen sus propias categorías. Al cerrar sesión se detiene la recepción de esa cuenta.
 
 En un teléfono, **Nuevo → Tipo de documento** abre el catálogo local de inmediato. Si se pierde la conexión a un servidor configurado, el formulario muestra el error y presenta automáticamente las opciones locales permitidas para el rol.
 

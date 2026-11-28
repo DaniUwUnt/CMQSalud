@@ -48,6 +48,7 @@ import androidx.core.content.ContextCompat
 import cl.duoc.cmqsalud.ui.components.AppHeader
 import cl.duoc.cmqsalud.ui.components.AvatarPerfil
 import cl.duoc.cmqsalud.data.RolDemo
+import cl.duoc.cmqsalud.notificaciones.AvisosAndroid
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
 
 @Composable
@@ -290,6 +291,11 @@ private fun PreferenciasNotificaciones(activas: Boolean, onCambio: (Boolean) -> 
                     revisarPermiso = true
                 }
             }) { Text(if (activas) "Desactivar notificaciones" else "Activar notificaciones") }
+            if (activas) {
+                TextButton(onClick = { context.startActivity(AvisosAndroid(context).ajustesIndicador()) }) {
+                    Text("Ajustes del indicador")
+                }
+            }
             if (revisarPermiso) {
                 Text("Permite los avisos de CMQ Salud en los ajustes de Android.", style = MaterialTheme.typography.bodySmall)
                 TextButton(onClick = {

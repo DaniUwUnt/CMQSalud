@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
@@ -79,15 +80,24 @@ class AvisosAndroid(context: Context) {
     }
 
     fun seguimientoChat(cuenta: String): Notification {
-        canales()
+        val ajustes = PendingIntent.getActivity(app, AJUSTES_RECEPCION, ajustesIndicador(),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(app, CANAL_SERVICIO)
             .setSmallIcon(android.R.drawable.ic_dialog_email)
             .setContentTitle("Avisos del chat activos")
             .setContentText("CMQ Salud recibe mensajes y avisos de Documentos.")
             .setContentIntent(abrir(AVISO_SERVICIO, cuenta, DestinoAviso.EQUIPO))
+            .addAction(0, "Ajustes del indicador", ajustes)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setOngoing(true)
+            .setShowWhen(false)
             .build()
+    }
+
+    fun ajustesIndicador(): Intent {
+        canales()
+        return Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, app.packageName)
+            .putExtra(Settings.EXTRA_CHANNEL_ID, CANAL_SERVICIO)
     }
 
     fun limpiar() {
@@ -155,7 +165,7 @@ class AvisosAndroid(context: Context) {
         app.getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(
             NotificationChannel(CANAL_CHAT, "Mensajes del equipo", NotificationManager.IMPORTANCE_DEFAULT),
             NotificationChannel(CANAL_DOCUMENTOS, "Avisos documentales", NotificationManager.IMPORTANCE_DEFAULT),
-            NotificationChannel(CANAL_SERVICIO, "Recepción del chat en segundo plano", NotificationManager.IMPORTANCE_LOW)
+            NotificationChannel(CANAL_SERVICIO, "Indicador de recepción en segundo plano", NotificationManager.IMPORTANCE_LOW)
         ))
     }
 
@@ -165,6 +175,7 @@ class AvisosAndroid(context: Context) {
         const val EXTRA_DESTINO = "destino_aviso"
         private const val AVISO_CHAT = 302
         private const val AVISO_DOCUMENTOS = 303
+        private const val AJUSTES_RECEPCION = 304
         private const val CANAL_SERVICIO = "cmq_chat_activo"
         private const val CANAL_CHAT = "cmq_mensajes"
         private const val CANAL_DOCUMENTOS = "cmq_documentos"
