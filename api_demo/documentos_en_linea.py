@@ -129,7 +129,7 @@ class DocumentosEnLinea:
 
     def actor(self, db, auth):
         persona = self.persona(db, self.equipo.integrante(db, auth), activa=True)
-        asegurar(persona is not None, "Esta invitación habilita el chat. Solicita una invitación con permiso documental.",
+        asegurar(persona is not None, "La cuenta no tiene acceso documental en la sala. Consulta al administrador.",
                  HTTPStatus.FORBIDDEN)
         return persona
 
