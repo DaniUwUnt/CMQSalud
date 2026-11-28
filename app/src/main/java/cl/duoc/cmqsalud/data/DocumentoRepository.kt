@@ -7,6 +7,7 @@ import cl.duoc.cmqsalud.model.CambioDocumento
 import cl.duoc.cmqsalud.model.Documento
 import cl.duoc.cmqsalud.model.AdjuntoDocumento
 import cl.duoc.cmqsalud.model.EventoAuditoriaDocumento
+import cl.duoc.cmqsalud.model.MovimientoDocumental
 import cl.duoc.cmqsalud.model.ReglasRevision
 import cl.duoc.cmqsalud.model.SeguimientoDocumento
 import cl.duoc.cmqsalud.model.contenido
@@ -15,7 +16,11 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
 
-data class DocumentoEnPapelera(val documento: Documento, val admiteBorradoDefinitivo: Boolean)
+data class DocumentoEnPapelera(
+    val documento: Documento,
+    val admiteBorradoDefinitivo: Boolean,
+    val motivoRetiro: String? = null
+)
 
 class DocumentoRepository(
     private val database: CMQDatabase,
@@ -40,7 +45,8 @@ class DocumentoRepository(
         val usuario = auth.sesionActual()
         if (usuario != null && documento != null && documento.deletedAt == null &&
             acceso(usuario, documento) == Acceso.COMPLETO
-        ) eventos else emptyList()
+        ) eventos.map { if (usuario.rol == RolDemo.RECURSOS_HUMANOS) it else it.copy(motivoRetiro = null) }
+        else emptyList()
     }
 
     override fun observarCambios(id: Int) = combine(
@@ -77,7 +83,7 @@ class DocumentoRepository(
     override fun observarDecisionesDocumento() = combine(dao.observarTodos(), dao.observarCambios(), auth.cambios) { docs, cambios, _ ->
         val usuario = auth.sesionActual() ?: return@combine emptyList()
         // Al publicar una corrección, ambos registros reciben la misma fecha de revisión.
-        val publicaciones = cambios.filter { it.estado == ReglasRevision.APROBADO }
+        val publicaciones = cambios.filter { it.estado == ReglasRevision.APROBADO && it.solicitanteId == usuario.id }
             .map { it.documentoId to it.fechaRevision }.toSet()
         docs.filter {
             (it.creadoPorId == usuario.id || it.titularId == usuario.id) &&
@@ -86,20 +92,43 @@ class DocumentoRepository(
         }
     }
 
-    override fun observarPapelera() = combine(dao.observarEliminados(), dao.observarCambios(), auth.cambios) { documentos, cambios, _ ->
+    override fun observarPapelera() = combine(
+        dao.observarEliminados(), dao.observarCambios(), dao.observarRetiros(), auth.cambios
+    ) { documentos, cambios, retiros, _ ->
         val usuario = auth.sesionActual()?.takeIf { it.rol == RolDemo.RECURSOS_HUMANOS } ?: return@combine emptyList()
         val conHistorialDeCambios = cambios.mapTo(mutableSetOf(), CambioDocumento::documentoId)
+        val ultimoRetiro = retiros.distinctBy(EventoAuditoriaDocumento::documentoId)
+            .associateBy(EventoAuditoriaDocumento::documentoId)
         documentos.mapNotNull { documento ->
             visible(usuario, documento)?.let {
-                DocumentoEnPapelera(it, PapeleraRetencion.admiteBorradoDefinitivo(it, it.id in conHistorialDeCambios))
+                DocumentoEnPapelera(it, PapeleraRetencion.admiteBorradoDefinitivo(it, it.id in conHistorialDeCambios),
+                    ultimoRetiro[it.id]?.motivoRetiro)
             }
         }
+    }
+
+    override fun observarMovimientos() = combine(
+        dao.observarMovimientos((MovimientoDocumental.accionesDePapelera + MovimientoDocumental.accionesDeRevision).toList()),
+        dao.observarTodos(), auth.cambios
+    ) { eventos, documentos, _ ->
+        val usuario = auth.sesionActual() ?: return@combine emptyList()
+        val activos = documentos.asSequence().filter { acceso(usuario, it) == Acceso.COMPLETO }
+            .mapTo(mutableSetOf(), Documento::id)
+        eventos.asSequence().mapNotNull { evento ->
+            val tipo = evento.tipoDocumento ?: return@mapNotNull null
+            if (!AlcanceDocumental.recibeMovimiento(
+                usuario, evento.accion, tipo, evento.titularId, evento.creadoPorId, auth.buscarTitular(evento.titularId)
+            )) return@mapNotNull null
+            MovimientoDocumental(evento.id, evento.documentoId, evento.documentoNombre, tipo,
+                evento.accion, evento.fecha, evento.documentoId in activos)
+        }.take(50).toList()
     }
 
     override fun observarAuditoriaGlobal() = combine(dao.observarAuditoriaGlobal(), auth.cambios) { eventos, _ ->
         if (auth.sesionActual()?.rol != RolDemo.ADMINISTRADOR) return@combine emptyList()
         // La auditoría operativa del administrador omite nombres de documentos y observaciones.
-        eventos.map { it.copy(documentoNombre = "Registro ${it.documentoId}", descripcion = "Evento documental registrado") }
+        eventos.map { it.copy(documentoNombre = "Registro ${it.documentoId}", descripcion = "Evento documental registrado",
+            motivoRetiro = null, tipoDocumento = null, titularId = null, creadoPorId = null) }
     }
 
     override fun titularesDeCarga(): List<UsuarioDemo> {
@@ -260,19 +289,22 @@ class DocumentoRepository(
                 )) == 1)
             }
             val aplicar = cambio == null || nuevoEstado == ReglasRevision.APROBADO
+            var vigente = anterior
             if (aplicar) {
                 val contenido = cambio?.propuesta ?: anterior.contenido()
-                check(dao.actualizar(anterior.copy(
+                vigente = anterior.copy(
                     nombre = contenido.nombre, descripcion = contenido.descripcion, adjuntoUri = null,
                     adjuntoNombre = null, adjuntos = contenido.archivos(), estado = nuevoEstado,
                     titularId = cambio?.titularPropuestoId ?: anterior.titularId,
                     funcionario = cambio?.titularPropuestoNombre ?: anterior.funcionario,
                     observacionRevision = motivo, revisadoPor = responsable.nombre,
                     fechaRevision = fecha, fechaModificacion = fecha
-                )) == 1)
+                )
+                check(dao.actualizar(vigente) == 1)
             }
             val etiqueta = if (cambio == null) "Documento inicial" else "Solicitud #${cambio.id}"
-            evento(anterior, responsable, "REVISIÓN", "$etiqueta: $nuevoEstado" + if (motivo.isBlank()) "" else ". $motivo")
+            evento(vigente, responsable, "REVISIÓN",
+                "$etiqueta: $nuevoEstado" + if (motivo.isBlank()) "" else ". $motivo", fecha = fecha)
             true
         }
 
@@ -298,18 +330,22 @@ class DocumentoRepository(
             estado = nuevoEstado, observacionRevision = motivo, revisadoPor = responsable.nombre,
             fechaRevision = fecha, fechaModificacion = fecha
         )) == 1)
-        evento(anterior, responsable, "RECTIFICACIÓN", "${anterior.estado} → $nuevoEstado. Motivo: $motivo")
+        evento(anterior, responsable, "RECTIFICACIÓN", "${anterior.estado} → $nuevoEstado. Motivo: $motivo", fecha = fecha)
         true
     }
 
-    override suspend fun eliminar(documento: Documento) = database.withTransaction {
+    override suspend fun eliminar(documento: Documento, motivo: String) = database.withTransaction {
         val responsable = actor()
         val anterior = dao.buscarPorId(documento.id) ?: error("Documento no encontrado.")
         check(AlcanceDocumental.puedeRetirar(responsable, anterior, titular(anterior)) && anterior.deletedAt == null) {
             "Solo RR. HH. puede retirar documentos activos dentro de su ámbito."
         }
-        check(dao.actualizar(anterior.copy(deletedAt = System.currentTimeMillis())) == 1)
-        evento(anterior, responsable, "ELIMINACIÓN", "Movido a la papelera de recuperación")
+        val observacion = motivo.trim().takeIf(String::isNotBlank)
+        require(observacion == null || observacion.length <= 500) { "El motivo admite hasta 500 caracteres." }
+        val fecha = maxOf(System.currentTimeMillis(), anterior.fechaModificacion + 1)
+        check(dao.actualizar(anterior.copy(deletedAt = fecha, fechaModificacion = fecha)) == 1)
+        evento(anterior, responsable, "ELIMINACIÓN", "Movido a la papelera de recuperación",
+            fecha = fecha, motivoRetiro = observacion)
     }
 
     override suspend fun restaurar(id: Int): Boolean = database.withTransaction {
@@ -320,8 +356,9 @@ class DocumentoRepository(
         if (PapeleraRetencion.vencido(anterior.deletedAt) &&
             PapeleraRetencion.admiteBorradoDefinitivo(anterior, dao.contarCambios(id) > 0)
         ) return@withTransaction false
-        check(dao.actualizar(anterior.copy(deletedAt = null)) == 1)
-        evento(anterior, responsable, "RESTAURACIÓN", "Documento recuperado desde la papelera")
+        val fecha = maxOf(System.currentTimeMillis(), anterior.fechaModificacion + 1)
+        check(dao.actualizar(anterior.copy(deletedAt = null, fechaModificacion = fecha)) == 1)
+        evento(anterior, responsable, "RESTAURACIÓN", "Documento recuperado desde la papelera", fecha = fecha)
         true
     }
 
@@ -345,10 +382,14 @@ class DocumentoRepository(
         return true
     }
 
-    private suspend fun evento(doc: Documento, actor: UsuarioDemo, accion: String, descripcion: String) {
+    private suspend fun evento(
+        doc: Documento, actor: UsuarioDemo, accion: String, descripcion: String,
+        fecha: Long = System.currentTimeMillis(), motivoRetiro: String? = null
+    ) {
         dao.registrarEvento(EventoAuditoriaDocumento(
             documentoId = doc.id, documentoNombre = doc.nombre, actorCorreo = actor.correo,
-            actorNombre = actor.nombre, accion = accion, descripcion = descripcion
+            actorNombre = actor.nombre, accion = accion, descripcion = descripcion, fecha = fecha,
+            motivoRetiro = motivoRetiro, tipoDocumento = doc.tipo, titularId = doc.titularId, creadoPorId = doc.creadoPorId
         ))
     }
 }

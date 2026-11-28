@@ -20,6 +20,8 @@ PENDIENTE = "Pendiente"
 APROBADO = "Aprobado"
 RECHAZADO = "Rechazado"
 RETENCION_MS = 20 * 24 * 60 * 60 * 1000
+MOVIMIENTOS_PAPELERA = {"ELIMINACIÓN", "RESTAURACIÓN", "PURGA MANUAL", "PURGA AUTOMÁTICA"}
+MOVIMIENTOS_REVISION = {"REVISIÓN", "RECTIFICACIÓN"}
 
 
 def entero(valor, etiqueta):
@@ -59,6 +61,21 @@ def permite_cargar(persona, tipo):
         return tipo == PERMISO
     return rol in {"ADMINISTRATIVO", "RECURSOS_HUMANOS"} and (
         tipo in TIPOS and (tipo not in SENSIBLES or persona["sensible"])
+    )
+
+
+def recibe_movimiento(actor, accion, documento, titular):
+    if acceso(actor, documento, titular) != "completo":
+        return False
+    rol = actor["rol"]
+    papelera = accion in MOVIMIENTOS_PAPELERA
+    revision = accion in MOVIMIENTOS_REVISION
+    if rol == "RECURSOS_HUMANOS":
+        return papelera or revision
+    if rol == "JEFATURA":
+        return documento["tipo"] == PERMISO and (papelera or revision)
+    return rol in {"FUNCIONARIO", "ADMINISTRATIVO"} and papelera and (
+        actor["id"] in {documento["titularId"], documento["creadoPorId"]}
     )
 
 
@@ -106,10 +123,18 @@ class DocumentosEnLinea:
                     autor TEXT NOT NULL,
                     accion TEXT NOT NULL,
                     descripcion TEXT NOT NULL,
-                    fecha INTEGER NOT NULL
+                    fecha INTEGER NOT NULL,
+                    contexto TEXT,
+                    motivo_retiro TEXT
                 );
                 CREATE INDEX IF NOT EXISTS idx_auditoria_en_linea ON auditoria_en_linea(documento);
             """)
+            db.execute("BEGIN IMMEDIATE")
+            columnas = {fila["name"] for fila in db.execute("PRAGMA table_info(auditoria_en_linea)")}
+            if "contexto" not in columnas:
+                db.execute("ALTER TABLE auditoria_en_linea ADD COLUMN contexto TEXT")
+            if "motivo_retiro" not in columnas:
+                db.execute("ALTER TABLE auditoria_en_linea ADD COLUMN motivo_retiro TEXT")
 
     def publicar_cambio(self):
         with self.cambio:
@@ -215,10 +240,12 @@ class DocumentosEnLinea:
         return [dict(json.loads(fila["datos"]), id=fila["id"]) for fila in db.execute(
             "SELECT id, datos FROM correcciones_en_linea WHERE documento = ? ORDER BY id DESC", (doc_id,))]
 
-    def evento(self, db, doc, actor, accion, descripcion, fecha):
+    def evento(self, db, doc, actor, accion, descripcion, fecha, motivo_retiro=None):
+        contexto = json.dumps({campo: doc.get(campo) for campo in ("tipo", "titularId", "creadoPorId")})
         db.execute("""
-            INSERT INTO auditoria_en_linea(documento,titulo,autor,accion,descripcion,fecha) VALUES(?,?,?,?,?,?)
-        """, (doc["id"], doc["nombre"], actor["nombre"], accion, descripcion, fecha))
+            INSERT INTO auditoria_en_linea(documento,titulo,autor,accion,descripcion,fecha,contexto,motivo_retiro)
+            VALUES(?,?,?,?,?,?,?,?)
+        """, (doc["id"], doc["nombre"], actor["nombre"], accion, descripcion, fecha, contexto, motivo_retiro))
 
     def actuar(self, auth, doc_id, peticion):
         accion = texto(peticion, "accion", 2, 30)
@@ -237,7 +264,7 @@ class DocumentosEnLinea:
             if accion in {"retirar", "restaurar", "borrar"}:
                 asegurar(actor["rol"] == "RECURSOS_HUMANOS", "La papelera requiere permiso de RR. HH.",
                          HTTPStatus.FORBIDDEN)
-                guardar = self.gestionar_papelera(db, actor, doc, accion, cambios, fecha)
+                guardar = self.gestionar_papelera(db, actor, doc, accion, cambios, fecha, peticion)
             else:
                 asegurar(doc["deletedAt"] is None, "El documento está en la papelera.")
                 guardar = True
@@ -301,11 +328,12 @@ class DocumentosEnLinea:
         self.evento(db, doc, actor, "RECTIFICACIÓN" if rectificar else "REVISIÓN",
                     f"{nuevo}. {motivo}".strip(), fecha)
 
-    def gestionar_papelera(self, db, actor, doc, accion, cambios, fecha):
+    def gestionar_papelera(self, db, actor, doc, accion, cambios, fecha, peticion):
         if accion == "retirar":
             asegurar(doc["deletedAt"] is None, "El documento ya está en la papelera.")
+            motivo = texto(peticion, "motivo", 0, 500) if peticion.get("motivo") is not None else None
             doc["deletedAt"] = fecha
-            self.evento(db, doc, actor, "ELIMINACIÓN", "Movido a la papelera de recuperación", fecha)
+            self.evento(db, doc, actor, "ELIMINACIÓN", "Movido a la papelera de recuperación", fecha, motivo or None)
             return True
         asegurar(doc["deletedAt"] is not None, "El documento no está en la papelera.")
         borrable = doc["estado"] == PENDIENTE and not cambios
@@ -367,8 +395,9 @@ class DocumentosEnLinea:
         """)
         resultado = dict(cuenta=self.cuenta_visible(actor),
                          titulares=[self.cuenta_visible(t) for t in titulares if puede_elegir(actor, t)],
-                         documentos=[], historial=[], cambios=[])
+                         documentos=[], historial=[], cambios=[], movimientos=[])
         completos = set()
+        activos = set()
         for fila in db.execute("SELECT datos FROM documentos_en_linea ORDER BY id DESC"):
             doc = json.loads(fila["datos"])
             alcance = acceso(actor, doc, self.persona(db, doc["titularId"]))
@@ -380,9 +409,11 @@ class DocumentosEnLinea:
                            revisadoPor=None, fechaRevision=None, soloEstado=True)
             elif doc["deletedAt"] is None:
                 completos.add(doc["id"])
+                activos.add(doc["id"])
                 cambios = self.correcciones(db, doc["id"])
                 resultado["cambios"].extend(cambios)
             else:
+                completos.add(doc["id"])
                 cambios = self.correcciones(db, doc["id"])
             completo = alcance == "completo"
             resultado["documentos"].append(dict(
@@ -392,15 +423,29 @@ class DocumentosEnLinea:
                 borrar=doc["deletedAt"] is not None and doc["estado"] == PENDIENTE and not cambios
             ))
         admin = actor["rol"] == "ADMINISTRADOR"
-        if completos or admin:
-            for fila in db.execute("SELECT * FROM auditoria_en_linea ORDER BY id DESC"):
-                if admin or fila["documento"] in completos:
-                    resultado["historial"].append(dict(
-                        id=fila["id"], documentoId=fila["documento"],
-                        documentoNombre=f"Registro {fila['documento']}" if admin else fila["titulo"],
-                        actorNombre=fila["autor"], actorCorreo="", accion=fila["accion"], fecha=fila["fecha"],
-                        descripcion="Evento documental registrado" if admin else fila["descripcion"]
-                    ))
+        rrhh = actor["rol"] == "RECURSOS_HUMANOS"
+        titulares_cache = {}
+        for fila in db.execute("SELECT * FROM auditoria_en_linea ORDER BY id DESC"):
+            if admin or fila["documento"] in completos:
+                resultado["historial"].append(dict(
+                    id=fila["id"], documentoId=fila["documento"],
+                    documentoNombre=f"Registro {fila['documento']}" if admin else fila["titulo"],
+                    actorNombre=fila["autor"], actorCorreo="", accion=fila["accion"], fecha=fila["fecha"],
+                    descripcion="Evento documental registrado" if admin else fila["descripcion"],
+                    motivoRetiro=fila["motivo_retiro"] if rrhh else None
+                ))
+            if (admin or not fila["contexto"] or len(resultado["movimientos"]) >= 50 or
+                    fila["accion"] not in MOVIMIENTOS_PAPELERA | MOVIMIENTOS_REVISION):
+                continue
+            documento = json.loads(fila["contexto"])
+            titular_id = documento["titularId"]
+            if titular_id not in titulares_cache:
+                titulares_cache[titular_id] = self.persona(db, titular_id)
+            if recibe_movimiento(actor, fila["accion"], documento, titulares_cache[titular_id]):
+                resultado["movimientos"].append(dict(
+                    id=fila["id"], documentoId=fila["documento"], nombre=fila["titulo"], tipo=documento["tipo"],
+                    accion=fila["accion"], fecha=fila["fecha"], disponible=fila["documento"] in activos
+                ))
         return resultado
 
     def descargar(self, auth, doc_id, archivo_id):

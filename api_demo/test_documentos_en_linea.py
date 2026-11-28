@@ -81,6 +81,41 @@ class DocumentosEnLineaTest(unittest.TestCase):
             self.mesa.cargar(self.titular, self.datos())
         self.mesa.cargar(self.titular, permiso)
 
+    def test_retiro_con_motivo_y_avisos_segun_rol(self):
+        segunda_rrhh, _ = self.unir("RECURSOS_HUMANOS", "Turno de personas")
+        doc_id = self.mesa.cargar(self.carga, self.datos("Permiso"))["id"]
+        self.accion("revisar", self.jefe, estado="Aprobado", motivo="")
+        self.assertEqual("REVISIÓN", self.mesa.consultar(segunda_rrhh)["movimientos"][0]["accion"])
+        motivo = "Falta el respaldo de prueba."
+        self.accion("retirar", motivo=motivo)
+        papelera = self.mesa.consultar(segunda_rrhh)
+        retiro = papelera["historial"][0]
+        self.assertEqual(motivo, retiro["motivoRetiro"])
+        self.assertEqual(papelera["documentos"][0]["documento"]["deletedAt"], retiro["fecha"])
+        for actor in (self.rrhh, segunda_rrhh, self.titular, self.carga, self.jefe):
+            ficha = self.mesa.consultar(actor)
+            self.assertEqual("ELIMINACIÓN", ficha["movimientos"][0]["accion"])
+            self.assertFalse(ficha["movimientos"][0]["disponible"])
+            self.assertNotIn("motivoRetiro", ficha["movimientos"][0])
+        self.assertEqual([], self.mesa.consultar(self.otro)["movimientos"])
+        self.accion("restaurar")
+        restaurado = self.mesa.consultar(self.titular)["movimientos"][0]
+        self.assertEqual(("RESTAURACIÓN", doc_id, True),
+                         (restaurado["accion"], restaurado["documentoId"], restaurado["disponible"]))
+        self.assertIsNone(self.mesa.consultar(self.titular)["historial"][1]["motivoRetiro"])
+
+    def test_antecedentes_sensibles_y_purga_no_exponen_el_motivo(self):
+        rrhh_sin_sensibles, _ = self.unir("RECURSOS_HUMANOS", "Recepción")
+        doc_id = self.mesa.cargar(self.rrhh, self.datos("Licencia médica"))["id"]
+        self.accion("retirar")
+        self.assertIsNone(self.mesa.consultar(self.rrhh)["historial"][0]["motivoRetiro"])
+        self.accion("borrar")
+        movimientos = self.mesa.consultar(self.rrhh)["movimientos"]
+        self.assertEqual(doc_id, movimientos[0]["documentoId"])
+        self.assertEqual("PURGA MANUAL", movimientos[0]["accion"])
+        self.assertEqual([], self.mesa.consultar(self.jefe)["movimientos"])
+        self.assertEqual([], self.mesa.consultar(rrhh_sin_sensibles)["movimientos"])
+
     def test_revision_correccion_rectificacion_y_papelera_compartidas(self):
         self.mesa.cargar(self.carga, self.datos())
         previa = self.doc()["fechaModificacion"]

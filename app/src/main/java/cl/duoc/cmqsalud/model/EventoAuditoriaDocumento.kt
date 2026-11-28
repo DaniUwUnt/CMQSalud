@@ -14,5 +14,9 @@ data class EventoAuditoriaDocumento(
     val actorNombre: String,
     val accion: String,
     val descripcion: String,
-    val fecha: Long = System.currentTimeMillis()
+    val fecha: Long = System.currentTimeMillis(),
+    val motivoRetiro: String? = null,
+    val tipoDocumento: String? = null,
+    val titularId: String? = null,
+    val creadoPorId: String? = null
 )

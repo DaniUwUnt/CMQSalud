@@ -61,19 +61,21 @@ class AvisosAndroid(context: Context) {
     }
 
     fun observarDocumentos(cuenta: String, avisos: List<AvisoDocumental>, fechaLeida: Long) {
-        if (!activos(cuenta) || !permitidos()) return
-        val recientes = avisos.filter { it.fecha > fechaLeida }.sortedByDescending { it.fecha }
-        val clave = "documentos_$cuenta"
-        val entregados = prefs.getStringSet(clave, emptySet()).orEmpty()
-        val nuevos = recientes.filterNot { it.clave in entregados }
-        if (nuevos.isNotEmpty()) {
-            val texto = if (nuevos.size == 1) nuevos.single().mensaje
-                else "${nuevos.size} avisos documentales en Seguimiento y avisos."
-            publicar(AVISO_DOCUMENTOS, CANAL_DOCUMENTOS, cuenta, DestinoAviso.SEGUIMIENTO, "Seguimiento documental", texto)
-        } else if (recientes.isEmpty()) {
-            gestor.cancel(AVISO_DOCUMENTOS)
+        synchronized(registroDocumentos) {
+            if (!activos(cuenta) || !permitidos()) return
+            val recientes = avisos.filter { it.fecha > fechaLeida }.sortedByDescending { it.fecha }
+            val clave = "documentos_$cuenta"
+            val entregados = prefs.getStringSet(clave, emptySet()).orEmpty()
+            val nuevos = recientes.filterNot { it.clave in entregados }
+            if (nuevos.isNotEmpty()) {
+                publicar(AVISO_DOCUMENTOS, CANAL_DOCUMENTOS, cuenta, DestinoAviso.SEGUIMIENTO, "Seguimiento documental",
+                    nuevos.map(AvisoDocumental::mensaje))
+            } else if (recientes.isEmpty()) {
+                gestor.cancel(AVISO_DOCUMENTOS)
+            }
+            val conocidos = (recientes.map(AvisoDocumental::clave) + entregados).distinct().take(200).toSet()
+            prefs.edit().putStringSet(clave, conocidos).apply()
         }
-        prefs.edit().putStringSet(clave, recientes.mapTo(mutableSetOf(), AvisoDocumental::clave)).apply()
     }
 
     fun seguimientoChat(cuenta: String): Notification {
@@ -123,14 +125,17 @@ class AvisosAndroid(context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    private fun publicar(id: Int, canal: String, cuenta: String, destino: DestinoAviso, titulo: String, texto: String) {
+    private fun publicar(id: Int, canal: String, cuenta: String, destino: DestinoAviso, titulo: String, mensajes: List<String>) {
         if (!permitidos()) return
         canales()
+        val estilo = NotificationCompat.InboxStyle()
+        mensajes.take(5).forEach { estilo.addLine(it) }
         gestor.notify(
             id, NotificationCompat.Builder(app, canal)
                 .setSmallIcon(android.R.drawable.ic_dialog_email)
                 .setContentTitle(titulo)
-                .setContentText(texto)
+                .setContentText(mensajes.first())
+                .setStyle(estilo)
                 .setContentIntent(abrir(id, cuenta, destino))
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setAutoCancel(true)
@@ -164,5 +169,6 @@ class AvisosAndroid(context: Context) {
         private const val CANAL_CHAT = "cmq_mensajes"
         private const val CANAL_DOCUMENTOS = "cmq_documentos"
         private val registroChat = Any()
+        private val registroDocumentos = Any()
     }
 }

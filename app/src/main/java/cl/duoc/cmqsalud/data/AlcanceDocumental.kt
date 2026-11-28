@@ -1,6 +1,7 @@
 package cl.duoc.cmqsalud.data
 
 import cl.duoc.cmqsalud.model.Documento
+import cl.duoc.cmqsalud.model.MovimientoDocumental
 import cl.duoc.cmqsalud.model.TipoDocumental
 
 /** Reglas del piloto para los ámbitos descritos en Respuestas MVP. */
@@ -16,20 +17,37 @@ object AlcanceDocumental {
     private fun mismaUnidad(usuario: UsuarioDemo, titular: UsuarioDemo?) =
         usuario.unidad.isNotBlank() && usuario.unidad.equals(titular?.unidad, ignoreCase = true)
 
-    fun acceso(usuario: UsuarioDemo, documento: Documento, titular: UsuarioDemo?): Acceso = when (usuario.rol) {
+    fun acceso(usuario: UsuarioDemo, documento: Documento, titular: UsuarioDemo?) =
+        acceso(usuario, documento.tipo, documento.titularId, titular)
+
+    private fun acceso(usuario: UsuarioDemo, tipo: String, titularId: String?, titular: UsuarioDemo?): Acceso = when (usuario.rol) {
         RolDemo.ADMINISTRADOR -> Acceso.NINGUNO
-        RolDemo.FUNCIONARIO -> if (documento.titularId == usuario.id) Acceso.COMPLETO else Acceso.NINGUNO
+        RolDemo.FUNCIONARIO -> if (titularId == usuario.id) Acceso.COMPLETO else Acceso.NINGUNO
         RolDemo.JEFATURA -> when {
             !mismaUnidad(usuario, titular) -> Acceso.NINGUNO
-            documento.tipo == LICENCIA -> Acceso.ESTADO
-            sensible(documento.tipo) -> Acceso.NINGUNO
+            tipo == LICENCIA -> Acceso.ESTADO
+            sensible(tipo) -> Acceso.NINGUNO
             else -> Acceso.COMPLETO
         }
         RolDemo.ADMINISTRATIVO ->
-            if (mismaUnidad(usuario, titular) && (!sensible(documento.tipo) || usuario.accesoSensible))
+            if (mismaUnidad(usuario, titular) && (!sensible(tipo) || usuario.accesoSensible))
                 Acceso.COMPLETO else Acceso.NINGUNO
         RolDemo.RECURSOS_HUMANOS ->
-            if (!sensible(documento.tipo) || usuario.accesoSensible) Acceso.COMPLETO else Acceso.NINGUNO
+            if (!sensible(tipo) || usuario.accesoSensible) Acceso.COMPLETO else Acceso.NINGUNO
+    }
+
+    fun recibeMovimiento(
+        usuario: UsuarioDemo, accion: String, tipo: String, titularId: String?, autorId: String?, titular: UsuarioDemo?
+    ): Boolean {
+        if (acceso(usuario, tipo, titularId, titular) != Acceso.COMPLETO) return false
+        val papelera = accion in MovimientoDocumental.accionesDePapelera
+        val revision = accion in MovimientoDocumental.accionesDeRevision
+        return when (usuario.rol) {
+            RolDemo.RECURSOS_HUMANOS -> papelera || revision
+            RolDemo.JEFATURA -> tipo == PERMISO && (papelera || revision)
+            RolDemo.FUNCIONARIO, RolDemo.ADMINISTRATIVO -> papelera && (usuario.id == titularId || usuario.id == autorId)
+            RolDemo.ADMINISTRADOR -> false
+        }
     }
 
     fun tiposDeCarga(usuario: UsuarioDemo): List<String> = when (usuario.rol) {

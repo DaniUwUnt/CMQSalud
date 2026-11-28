@@ -69,6 +69,7 @@ fun DetalleDocumentoScreen(
     var historialExpandido by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var mostrarConfirmacion by remember { mutableStateOf(false) }
+    var motivoRetiro by remember(id) { mutableStateOf("") }
     var eliminando by remember { mutableStateOf(false) }
     var errorAlEliminar by remember { mutableStateOf<String?>(null) }
     var errorAlAbrir by remember { mutableStateOf<String?>(null) }
@@ -276,7 +277,7 @@ fun DetalleDocumentoScreen(
                 }
                 if (viewModel.puedeRetirar(actual)) {
                     OutlinedButton(
-                        onClick = { mostrarConfirmacion = true },
+                        onClick = { motivoRetiro = ""; mostrarConfirmacion = true },
                         enabled = !eliminando && !revisando,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -289,20 +290,31 @@ fun DetalleDocumentoScreen(
                             onDismissRequest = { mostrarConfirmacion = false },
                             title = { Text("¿Enviar a papelera?") },
                             text = {
-                                Text(if (conPlazo) {
-                                    "RR. HH. podrá restaurarlo durante 20 días. Luego se eliminará y se conservará su evento de auditoría."
-                                } else {
-                                    "El documento saldrá del listado. RR. HH. podrá restaurarlo con su estado, adjuntos e historial."
-                                })
+                                Column(Modifier.verticalScroll(rememberScrollState()),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text(if (conPlazo) {
+                                        "RR. HH. podrá restaurarlo durante 20 días. Luego se eliminará y se conservará su evento de auditoría."
+                                    } else {
+                                        "El documento saldrá del listado. RR. HH. podrá restaurarlo con su estado, adjuntos e historial."
+                                    })
+                                    OutlinedTextField(
+                                        value = motivoRetiro,
+                                        onValueChange = { motivoRetiro = it.take(500) },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        label = { Text("Motivo del retiro") },
+                                        minLines = 2,
+                                        maxLines = 4
+                                    )
+                                }
                             },
                             confirmButton = {
                                 TextButton(
-                                    enabled = !eliminando,
+                                    enabled = !eliminando && motivoRetiro.isNotBlank(),
                                     onClick = {
                                         mostrarConfirmacion = false
                                         eliminando = true
                                         errorAlEliminar = null
-                                        viewModel.eliminarDocumento(actual) { eliminado ->
+                                        viewModel.eliminarDocumento(actual, motivoRetiro) { eliminado ->
                                             if (eliminado) onVolver()
                                             else {
                                                 eliminando = false

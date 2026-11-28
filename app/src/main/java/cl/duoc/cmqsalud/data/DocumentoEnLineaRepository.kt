@@ -96,7 +96,7 @@ class DocumentoEnLineaRepository(
     override fun observarDecisionesDocumento() = mesa.map { datos ->
         datos ?: return@map emptyList()
         val titular = datos.cuenta.id
-        val publicaciones = datos.cambios.filter { it.estado == ReglasRevision.APROBADO }
+        val publicaciones = datos.cambios.filter { it.estado == ReglasRevision.APROBADO && it.solicitanteId == titular }
             .mapTo(mutableSetOf()) { it.documentoId to it.fechaRevision }
         datos.documentos.map { it.documento }.filter {
             it.deletedAt == null && (it.creadoPorId == titular || it.titularId == titular) &&
@@ -106,9 +106,13 @@ class DocumentoEnLineaRepository(
     }
 
     override fun observarPapelera() = mesa.map { datos ->
+        val retiros = datos?.historial.orEmpty().filter { it.accion == "ELIMINACIÓN" }
+            .distinctBy { it.documentoId }.associateBy { it.documentoId }
         datos?.documentos.orEmpty().filter { it.retirar && it.documento.deletedAt != null }
-            .map { DocumentoEnPapelera(it.documento, it.borrar) }
+            .map { DocumentoEnPapelera(it.documento, it.borrar, retiros[it.documento.id]?.motivoRetiro) }
     }
+
+    override fun observarMovimientos() = mesa.map { it?.movimientos.orEmpty() }
 
     override fun titularesDeCarga() = _mesa.value?.titulares.orEmpty()
     override fun tiposDeCarga() = _mesa.value?.cuenta?.let(AlcanceDocumental::tiposDeCarga).orEmpty()
@@ -149,7 +153,8 @@ class DocumentoEnLineaRepository(
         return true
     }
 
-    override suspend fun eliminar(documento: Documento) = ejecutar(documento.id, AccionEnLinea("retirar", documento.fechaModificacion))
+    override suspend fun eliminar(documento: Documento, motivo: String) =
+        ejecutar(documento.id, AccionEnLinea("retirar", documento.fechaModificacion, motivo = motivo.trim()))
 
     override suspend fun restaurar(id: Int): Boolean {
         ejecutar(id, AccionEnLinea("restaurar", revision(id)))

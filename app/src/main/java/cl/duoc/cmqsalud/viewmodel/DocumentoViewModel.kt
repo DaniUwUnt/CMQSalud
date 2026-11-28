@@ -34,6 +34,7 @@ class DocumentoViewModel(private val repository: FuenteDocumental) : ViewModel()
     suspend fun abrirAdjunto(archivo: AdjuntoDocumento) = repository.abrirAdjunto(archivo)
 
     fun avisosDocumentales(usuarioId: String) = repository.avisosDocumentales(usuarioId)
+    val movimientos = repository.observarMovimientos()
 
     fun onNombreChange(valor: String) = _formState.update {
         it.copy(nombre = valor, errores = it.errores.copy(nombre = null), guardadoExitoso = false)
@@ -183,9 +184,9 @@ class DocumentoViewModel(private val repository: FuenteDocumental) : ViewModel()
         }
     }
 
-    fun eliminarDocumento(documento: Documento, onResultado: (Boolean) -> Unit) {
+    fun eliminarDocumento(documento: Documento, motivo: String, onResultado: (Boolean) -> Unit) {
         viewModelScope.launch {
-            val resultado = runCatching { repository.eliminar(documento) }.isSuccess
+            val resultado = runCatching { repository.eliminar(documento, motivo) }.isSuccess
             onResultado(resultado)
         }
     }

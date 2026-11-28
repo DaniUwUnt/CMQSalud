@@ -47,6 +47,7 @@ fun SeguimientoScreen(
     val seguimiento by documentos.seguimiento.collectAsStateWithLifecycle(initialValue = emptyList())
     val decisiones by documentos.decisionesDocumento.collectAsStateWithLifecycle(initialValue = emptyList())
     val pendientes by documentos.documentosPorRevisar.collectAsStateWithLifecycle(initialValue = emptyList())
+    val movimientos by documentos.movimientos.collectAsStateWithLifecycle(initialValue = emptyList())
     val autenticacion by authViewModel.estado.collectAsStateWithLifecycle()
     var revisar by remember { mutableStateOf<SolicitudDatosPersonales?>(null) }
     val revisorDatos = usuario.rol == RolDemo.RECURSOS_HUMANOS && usuario.accesoSensible
@@ -68,6 +69,24 @@ fun SeguimientoScreen(
                         Text("${documento.tipo} · Pendiente de revisión", color = MaterialTheme.colorScheme.primary)
                         Text("Registrado el ${fecha(documento.fechaCarga)}", style = MaterialTheme.typography.bodySmall)
                     }
+                }
+            }
+            if (movimientos.isNotEmpty()) item {
+                Text("Movimientos de documentos", style = MaterialTheme.typography.titleLarge)
+            }
+            items(movimientos, key = { "movimiento_${it.id}" }) { movimiento ->
+                val contenido: @Composable () -> Unit = {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(movimiento.nombre, style = MaterialTheme.typography.titleMedium)
+                        Text(movimiento.mensaje, color = MaterialTheme.colorScheme.primary)
+                        Text(fecha(movimiento.fecha), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                if (movimiento.disponible) {
+                    Card(onClick = { onDocumento(movimiento.documentoId) }, modifier = Modifier.fillMaxWidth(),
+                        content = { contenido() })
+                } else {
+                    Card(Modifier.fillMaxWidth(), content = { contenido() })
                 }
             }
             item { Text("Correcciones documentales", style = MaterialTheme.typography.titleLarge) }

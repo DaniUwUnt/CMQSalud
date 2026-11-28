@@ -1,4 +1,4 @@
-# CMQ Salud 1.9.9-ev3
+# CMQ Salud 1.10.0-ev3
 
 ## Cuentas y alcance de la evaluación
 
@@ -32,9 +32,9 @@ El acceso rápido requiere biometría fuerte compatible y ya configurada. Androi
 
 **Resolver corrección** aplica RF12 (secciones 3.2 a 3.4 de Respuestas MVP). Al rechazar, se conserva la versión vigente y se registra el motivo en la solicitud. **Rectificar decisión** cambia el estado del documento vigente de Aprobado a Rechazado o viceversa, con motivo obligatorio y registro de la transición. Se resuelve primero cualquier corrección pendiente. El titular y quien registró el documento pueden consultar la nueva decisión en **Seguimiento y avisos**.
 
-**Enviar a papelera** permite a RR. HH. retirar un documento activo en su ámbito. La restauración recupera estado, adjuntos e historial. Los documentos pendientes sin solicitudes de corrección tienen 20 días de retención y admiten borrado definitivo. Las decisiones resueltas y las versiones con historial de cambios se conservan en la papelera hasta que se restauren. La delimitación de la carga de permisos para Funcionario, la rectificación y las condiciones de papelera son decisiones de esta versión del piloto.
+**Enviar a papelera** permite a RR. HH. retirar un documento activo en su ámbito y registrar el motivo. La flecha en **Papelera documental** muestra el nombre, el motivo y las fechas y horas de creación y eliminación. Si el documento ya estaba en la papelera antes de registrar motivos, el detalle indica **Sin motivo registrado**. La restauración recupera estado, adjuntos e historial. Los documentos pendientes sin solicitudes de corrección tienen 20 días de retención y admiten borrado definitivo. Las decisiones resueltas y las versiones con historial de cambios se conservan en la papelera hasta que se restauren.
 
-**Seguimiento y avisos** incluye documentos pendientes para los revisores autorizados. RR. HH. recibe avisos de los registros y correcciones dentro de su ámbito. Jefatura recibe los de permisos de su unidad. El titular y la cuenta que registra o solicita una corrección reciben el resultado que les corresponde. En la sala en línea el servidor determina qué registros y decisiones puede consultar cada cuenta.
+**Seguimiento y avisos** incluye documentos pendientes para los revisores autorizados y una sección de movimientos. RR. HH. recibe avisos de revisión, rectificación, retiro, restauración y eliminación definitiva en su ámbito, además de las cargas y correcciones pendientes. Jefatura recibe avisos de los permisos de su unidad. El titular y quien registró un documento reciben las decisiones y los movimientos que les corresponden. El servidor filtra los avisos con el rol, la unidad y la autorización de acceso a antecedentes sensibles.
 
 ## Catálogo y grupo compartido de prueba
 

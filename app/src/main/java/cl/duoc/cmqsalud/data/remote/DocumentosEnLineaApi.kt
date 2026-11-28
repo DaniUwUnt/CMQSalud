@@ -4,6 +4,7 @@ import cl.duoc.cmqsalud.data.UsuarioDemo
 import cl.duoc.cmqsalud.model.CambioDocumento
 import cl.duoc.cmqsalud.model.Documento
 import cl.duoc.cmqsalud.model.EventoAuditoriaDocumento
+import cl.duoc.cmqsalud.model.MovimientoDocumental
 import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
@@ -22,7 +23,8 @@ data class FichaDocumentalEnLinea(
 data class MesaDocumental(
     val version: String, val cuenta: UsuarioDemo, val titulares: List<UsuarioDemo>,
     val documentos: List<FichaDocumentalEnLinea>, val historial: List<EventoAuditoriaDocumento>,
-    val cambios: List<CambioDocumento>
+    val cambios: List<CambioDocumento>,
+    val movimientos: List<MovimientoDocumental>? = null
 )
 
 data class AdjuntoCargaEnLinea(val nombre: String? = null, val datos: String? = null, val archivo: Int? = null)

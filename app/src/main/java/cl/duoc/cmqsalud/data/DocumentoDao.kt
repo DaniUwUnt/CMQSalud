@@ -62,6 +62,13 @@ interface DocumentoDao {
     @Query("SELECT * FROM auditoria_documentos ORDER BY fecha DESC, id DESC")
     fun observarAuditoriaGlobal(): Flow<List<EventoAuditoriaDocumento>>
 
+    @Query("SELECT * FROM auditoria_documentos WHERE accion = 'ELIMINACIÓN' ORDER BY fecha DESC, id DESC")
+    fun observarRetiros(): Flow<List<EventoAuditoriaDocumento>>
+
+    @Query("""SELECT * FROM auditoria_documentos WHERE tipoDocumento IS NOT NULL
+        AND accion IN (:acciones) ORDER BY fecha DESC, id DESC""")
+    fun observarMovimientos(acciones: List<String>): Flow<List<EventoAuditoriaDocumento>>
+
     @Query("SELECT * FROM cambios_documento ORDER BY fechaSolicitud DESC, id DESC")
     fun observarCambios(): Flow<List<CambioDocumento>>
 

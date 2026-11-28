@@ -15,6 +15,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.AlertDialog
@@ -39,6 +41,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -251,11 +254,18 @@ private fun DocumentoPapeleraCard(
     val documento = entrada.documento
     val fechaEliminacion = documento.deletedAt
     val vencido = entrada.admiteBorradoDefinitivo && fechaEliminacion?.let { PapeleraRetencion.vencido(it) } == true
+    var expandido by rememberSaveable(documento.id, fechaEliminacion) { mutableStateOf(false) }
     Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(documento.nombre, style = MaterialTheme.typography.titleMedium,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(documento.nombre, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f),
+                    maxLines = if (expandido) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis)
+                IconButton(onClick = { expandido = !expandido }) {
+                    Icon(if (expandido) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                        contentDescription = if (expandido) "Ocultar detalle del documento" else "Ver detalle del documento")
+                }
+            }
             Text("#${documento.id} · ${documento.tipo} · ${documento.estado}",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.primary)
@@ -263,14 +273,15 @@ private fun DocumentoPapeleraCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2)
-            Text("Fecha de creación: ${formatoFecha(documento.fechaCarga)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text("Última modificación: ${formatoFecha(documento.fechaModificacion)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
             HorizontalDivider()
-            if (fechaEliminacion != null) {
+            if (expandido) {
+                Text("Motivo del retiro", style = MaterialTheme.typography.labelLarge)
+                Text(entrada.motivoRetiro ?: "Sin motivo registrado", style = MaterialTheme.typography.bodyMedium)
+                Text("Fecha de creación: ${formatoFecha(documento.fechaCarga)}", style = MaterialTheme.typography.bodySmall)
+                fechaEliminacion?.let {
+                    Text("Fecha de eliminación: ${formatoFecha(it)}", style = MaterialTheme.typography.bodySmall)
+                }
+            } else if (fechaEliminacion != null) {
                 Text("En papelera desde ${formatoFecha(fechaEliminacion)}",
                     style = MaterialTheme.typography.bodySmall)
             }
