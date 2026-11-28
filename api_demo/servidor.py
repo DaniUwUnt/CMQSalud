@@ -134,11 +134,11 @@ def crear_handler(demora: float, escenario: str, equipo=None):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(contenido)))
-            self.end_headers()
             try:
+                self.end_headers()
                 self.wfile.write(contenido)
-            except (BrokenPipeError, ConnectionResetError):
-                return
+            except ConnectionError:
+                self.close_connection = True
 
     return CatalogoHandler
 
