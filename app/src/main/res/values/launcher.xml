@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <item name="ic_cmq_launcher" type="mipmap">@drawable/cmq_launcher_art</item>
+    <item name="ic_cmq_launcher" type="mipmap">@mipmap/cmq_launcher_art</item>
 </resources>
