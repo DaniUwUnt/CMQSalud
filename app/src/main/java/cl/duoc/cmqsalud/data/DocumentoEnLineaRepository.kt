@@ -51,7 +51,7 @@ class DocumentoEnLineaRepository(
                 _error.value = when (error) {
                     is HttpException -> when (error.code()) {
                         401 -> "Ingresa de nuevo al grupo para abrir Documentos."
-                        403 -> "Esta invitación habilita el chat. Solicita un código con permiso documental."
+                        403 -> "Esta cuenta no tiene acceso a Documentos del grupo. Consulta al administrador."
                         404 -> "Para abrir Documentos en línea, conecta la app al servidor actualizado."
                         else -> "No hay conexión con Documentos. Volveremos a intentar."
                     }

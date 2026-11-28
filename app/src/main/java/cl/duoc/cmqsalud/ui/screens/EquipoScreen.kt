@@ -40,6 +40,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
@@ -356,22 +358,28 @@ fun EquipoScreen(viewModel: EquipoViewModel, onConfigurarServidor: () -> Unit) {
 
     if (invitar) {
         var codigo by remember { mutableStateOf("") }
-        var alias by remember { mutableStateOf("") }
+        var clave by remember { mutableStateOf("") }
+        val confirmarCuenta = viewModel.requiereConfirmacion()
         AlertDialog(
             onDismissRequest = { if (!accion.ejecutando) { invitar = false; viewModel.limpiarError() } },
             title = { Text("Unirse al grupo de prueba") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Pide una invitación individual a quien organiza la demostración y usa un alias ficticio.")
-                    Text("Tu rol, tu cargo y tu foto de perfil serán visibles para el grupo.", style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(alias, { alias = it.take(60) }, label = { Text("Alias de prueba") }, singleLine = true)
+                    Text("Entrarás con la cuenta de ${viewModel.nombreDeCuenta}.")
                     OutlinedTextField(codigo, { codigo = it.take(64) }, label = { Text("Código de invitación") }, singleLine = true)
+                    if (confirmarCuenta) {
+                        OutlinedTextField(clave, { clave = it },
+                            label = { Text("Contraseña de tu cuenta") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            visualTransformation = PasswordVisualTransformation())
+                        Text("Confirma tu cuenta en este servidor.", style = MaterialTheme.typography.bodySmall)
+                    }
                     accion.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }
             },
             confirmButton = {
-                TextButton(enabled = !accion.ejecutando && codigo.isNotBlank() && alias.isNotBlank(),
-                    onClick = { viewModel.unirse(codigo, alias) { invitar = false } }) { Text("Unirme") }
+                TextButton(enabled = !accion.ejecutando && codigo.isNotBlank() && (!confirmarCuenta || clave.isNotBlank()),
+                    onClick = { viewModel.unirse(codigo, clave) { invitar = false } }) { Text("Unirme") }
             },
             dismissButton = {
                 TextButton(enabled = !accion.ejecutando, onClick = { invitar = false; viewModel.limpiarError() }) { Text("Cancelar") }

@@ -240,7 +240,8 @@ fun AppNavigation(
                     onActivarBiometria = onActivarBiometria,
                     notificacionesActivas = avisosActivos,
                     onConfigurarAvisos = configurarAvisos,
-                    onSeguimiento = { navController.navigate(Routes.SEGUIMIENTO) })
+                    onSeguimiento = { navController.navigate(Routes.SEGUIMIENTO) },
+                    rolEquipo = rolDocumental.takeIf { enLinea })
             }
             composable(Routes.EQUIPO) {
                 EquipoScreen(equipoActual, onConfigurarServidor = configurar)

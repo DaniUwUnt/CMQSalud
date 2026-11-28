@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import cl.duoc.cmqsalud.data.AuthRepository
 import cl.duoc.cmqsalud.data.AccesoBiometrico
 import cl.duoc.cmqsalud.data.CuentaRapida
+import cl.duoc.cmqsalud.data.ConfiguracionServidor
 import cl.duoc.cmqsalud.data.DatosRegistroUsuario
 import cl.duoc.cmqsalud.model.ValidacionRut
 import cl.duoc.cmqsalud.model.ContrasenaRegistro
@@ -18,6 +19,8 @@ import cl.duoc.cmqsalud.data.RolDemo
 import cl.duoc.cmqsalud.data.ContratoDemo
 import cl.duoc.cmqsalud.data.necesitaUnidad
 import cl.duoc.cmqsalud.data.UsuarioDemo
+import cl.duoc.cmqsalud.data.remote.RetrofitCatalogo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -26,6 +29,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import retrofit2.HttpException
 import javax.crypto.Cipher
 
 data class AuthUiState(
@@ -53,7 +57,11 @@ data class AdministracionUiState(
 
 enum class AccionAdmin { DESHABILITAR, REACTIVAR }
 
-class AuthViewModel(internal val repository: AuthRepository) : ViewModel() {
+class AuthViewModel(
+    internal val repository: AuthRepository,
+    configuracion: ConfiguracionServidor
+) : ViewModel() {
+    val servidorEquipo = configuracion.url
     private val _estado = MutableStateFlow(AuthUiState(
         usuario = repository.sesionInicial(), cuentaRapida = repository.cuentaRapida()
     ))
@@ -110,18 +118,18 @@ class AuthViewModel(internal val repository: AuthRepository) : ViewModel() {
         }
     }
 
-    fun iniciarSesion(correo: String, clave: String) {
+    fun iniciarSesion(correo: String, clave: String, conEquipo: Boolean = false) {
         val correoErr = if (!Patterns.EMAIL_ADDRESS.matcher(correo.trim()).matches())
             "Ingresa un correo electrónico válido." else null
-        iniciar(correoErr, clave) { repository.iniciarSesion(correo, clave) }
+        iniciar(correoErr, clave, conEquipo) { repository.iniciarSesion(correo, clave) }
     }
 
-    fun iniciarSesionRecordada(clave: String) {
+    fun iniciarSesionRecordada(clave: String, conEquipo: Boolean = false) {
         val id = _estado.value.cuentaRapida?.id ?: return
-        iniciar(null, clave) { repository.iniciarSesionRecordada(id, clave) }
+        iniciar(null, clave, conEquipo) { repository.iniciarSesionRecordada(id, clave) }
     }
 
-    private fun iniciar(correoErr: String?, clave: String, autenticar: () -> String?) {
+    private fun iniciar(correoErr: String?, clave: String, conEquipo: Boolean, autenticar: () -> String?) {
         if (_estado.value.procesando) return
         val claveErr = if (clave.isBlank()) "La contraseña es obligatoria." else null
         _estado.update {
@@ -131,11 +139,61 @@ class AuthViewModel(internal val repository: AuthRepository) : ViewModel() {
 
         _estado.update { it.copy(procesando = true) }
         viewModelScope.launch {
-            val error = withContext(Dispatchers.Default) { autenticar() }
+            val errorLocal = withContext(Dispatchers.Default) { autenticar() }
+            val error = errorLocal ?: if (conEquipo) verificarIngresoEnEquipo(clave) else null
             _estado.update {
                 it.copy(procesando = false, usuario = if (error == null) repository.sesionActual() else null,
                     mensaje = error, cuentaRapida = repository.cuentaRapida())
             }
+        }
+    }
+
+    private suspend fun verificarIngresoEnEquipo(clave: String): String? {
+        val servidor = servidorEquipo.value
+        return try {
+            require(servidor.isNotBlank()) { "Configura la dirección del servidor desde Equipo." }
+            val id = checkNotNull(repository.sesionActual()).id
+            repository.confirmarCuentaEquipo(id, servidor, RetrofitCatalogo.crearEquipo(servidor), clave)
+            null
+        } catch (error: CancellationException) {
+            repository.cerrarSesion()
+            throw error
+        } catch (error: Exception) {
+            repository.cerrarSesion()
+            when ((error as? HttpException)?.code()) {
+                401 -> "La sala no pudo confirmar tu cuenta. Pide al administrador habilitarla en Equipo."
+                404 -> "El servidor configurado todavía no admite el ingreso con Equipo."
+                429 -> "Espera un minuto antes de volver a intentar."
+                else -> "No se pudo confirmar tu cuenta con el servidor de Equipo."
+            }
+        }
+    }
+
+    fun publicarCuentasEnEquipo(codigo: String, alPublicar: () -> Unit) {
+        if (_administracion.value.procesando) return
+        val cuenta = _estado.value.usuario?.takeIf { it.rol == RolDemo.ADMINISTRADOR } ?: return
+        val servidor = servidorEquipo.value
+        if (servidor.isBlank() || codigo.isBlank()) return
+        _administracion.update { it.copy(procesando = true, mensaje = null) }
+        viewModelScope.launch {
+            val mensaje = try {
+                val cuentas = withContext(Dispatchers.IO) { repository.cuentasParaEquipo(cuenta.correo) }
+                val servicio = RetrofitCatalogo.crearEquipo(servidor)
+                val total = servicio.publicarCuentas("Bearer ${codigo.trim()}", cuentas).total
+                alPublicar()
+                "Cuentas y permisos publicados en Equipo ($total)."
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                when ((error as? HttpException)?.code()) {
+                    400, 413 -> "Revisa los datos de las cuentas. La sala admite hasta 100 cuentas del piloto."
+                    403 -> "El código privado de administración no corresponde a esta sala."
+                    404 -> "El servidor configurado todavía no admite publicar cuentas."
+                    409 -> "Un correo de este dispositivo ya pertenece a otra cuenta de la sala."
+                    else -> "No se pudieron actualizar las cuentas en Equipo."
+                }
+            }
+            _administracion.update { it.copy(procesando = false, mensaje = mensaje) }
         }
     }
 
@@ -339,10 +397,13 @@ class AuthViewModel(internal val repository: AuthRepository) : ViewModel() {
     }
 }
 
-class AuthViewModelFactory(private val repository: AuthRepository) : ViewModelProvider.Factory {
+class AuthViewModelFactory(
+    private val repository: AuthRepository,
+    private val configuracion: ConfiguracionServidor
+) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         require(modelClass.isAssignableFrom(AuthViewModel::class.java))
-        return AuthViewModel(repository) as T
+        return AuthViewModel(repository, configuracion) as T
     }
 }

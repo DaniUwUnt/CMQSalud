@@ -1,4 +1,4 @@
-# CMQ Salud 1.9.7-ev3
+# CMQ Salud 1.9.8-ev3
 
 ## Cuentas y alcance de la evaluación
 
@@ -38,15 +38,17 @@ El acceso rápido requiere biometría fuerte compatible y ya configurada. Androi
 
 ## Catálogo y grupo compartido de prueba
 
-En el directorio del proyecto, con Python 3.11 o posterior, inicia una sala de ensayo con tres accesos documentales.
+En el directorio del proyecto, con Python 3.11 o posterior, inicia una sala de ensayo con un código privado de administración y una invitación común para tres cuentas.
 
 ```powershell
-py -3 api_demo/servidor.py --equipo-db sala_ev3.sqlite3 --permiso "ADMINISTRATIVO:Operaciones" --permiso "RECURSOS_HUMANOS" --permiso "FUNCIONARIO:Operaciones"
+py -3 api_demo/servidor.py --equipo-db sala_ev3.sqlite3 --administrar-cuentas --cupo 3
 ```
 
-En dos emuladores Android Studio que tengan acceso al mismo equipo anfitrión, abre la flecha de **Equipo** y elige **Unirse a grupo compartido**. Usa un alias ficticio y una invitación distinta en cada cuenta. Los códigos de grupo caducan después de 20 minutos y se consumen al usarse. Conserva la consola durante la prueba. Cada integrante envía y recibe mensajes, y el directorio refleja las conexiones. Al cerrar sesión o pasar la app a segundo plano, se envía una señal de desconexión. Si se interrumpe la red antes de que llegue, la última presencia vence a los 35 segundos. Con la app abierta, el directorio y el chat se consultan aproximadamente cada 2,5 segundos más el tiempo de respuesta de la red.
+1. Configura la dirección de la sala en la flecha de **Equipo**. Usa el dispositivo donde el administrador mantiene las cuentas ficticias del piloto.
+2. Abre **Panel de administración → Publicar cuentas en Equipo**. Usa el código privado que imprime la consola. Se publican nombre, correo, cargo, habilitación, rol y ámbito, junto a los verificadores de contraseña. La contraseña se comprueba al autenticar. Si cambia algún rol, correo o estado de habilitación, publica de nuevo desde el mismo dispositivo.
+3. Cada participante que ya tiene su cuenta del piloto en el celular elige **Iniciar sesión con Equipo** con sus credenciales habituales. En **Equipo → Unirse a grupo compartido** usa la misma invitación común. Una sesión local que estaba abierta puede confirmar su contraseña durante la primera conexión con la sala.
 
-Una invitación con `--permiso ROL:UNIDAD` asigna el rol y el ámbito documental desde el servidor. RR. HH. y Administrativo pueden recibir además el sufijo `:sensibles` si corresponde. Las invitaciones genéricas de `--invitaciones` habilitan el chat. Las cuentas locales de Android se usan para iniciar sesión en el dispositivo. El servidor valida la carga, los adjuntos, el titular y cada acción del registro usando la autorización de la sala.
+La invitación vence en 20 minutos y reserva un cupo por cuenta. El servidor obtiene el nombre, el rol y los permisos de la cuenta autenticada. Si la misma cuenta se conecta desde otro teléfono, pasa a usar el vínculo de ese dispositivo. Al cerrar sesión o pasar la app a segundo plano se intenta avisar la desconexión. Si se interrumpe la red antes de que llegue, la última presencia vence a los 35 segundos. Con la app abierta, el directorio y el chat se consultan aproximadamente cada 2,5 segundos más el tiempo de respuesta de la red.
 
 Al activar las notificaciones y unirse a un grupo, Android mantiene visible el indicador **Avisos del chat activos**. Recibe mensajes y avisos documentales autorizados mientras el servicio siga activo. Si Android agrupa los avisos, despliega el grupo de notificaciones para abrir el aviso individual. Al cerrar sesión se detiene la recepción de esa cuenta.
 
@@ -60,7 +62,7 @@ adb reverse tcp:8765 tcp:8765
 
 Después, elige **Teléfono por USB** dentro de **Configurar servidor**. Si conectas varios teléfonos al mismo equipo, usa `adb -s SERIAL reverse tcp:8765 tcp:8765` en cada uno. Para uso entre teléfonos sin USB se requiere un servicio HTTPS compartido y el servidor actualizado. Si ya hay una sala en el equipo, la opción `--puerto` permite iniciar otra con su propio archivo `--equipo-db`. El túnel debe apuntar al puerto que imprime el servidor.
 
-Para demostrar el flujo, inicia sesión con el código de **Administrativo** en el primer teléfono, el de **RR. HH.** en el segundo y el de **Funcionario** en el tercero. Desde el primero registra un certificado de prueba asignado al funcionario. El segundo lo recibe en **Documentos** sin actualizar la pantalla y puede aprobarlo, rechazarlo o enviarlo a papelera según su estado. El tercero puede ver su certificado y la decisión. El historial usa la identidad de sala de quien realizó cada acción. Cada versión admite hasta 8 archivos y 8 MB de adjuntos en total.
+Para demostrar el flujo, entra con una cuenta **Administrativo** en el primer teléfono, **RR. HH.** en el segundo y **Funcionario** de la misma unidad en el tercero. Usa la invitación común en los tres. Desde el primero registra un certificado de prueba asignado al funcionario. El segundo lo recibe en **Documentos** sin actualizar la pantalla y puede aprobarlo, rechazarlo o enviarlo a papelera según su estado. El tercero puede ver su certificado y la decisión. El historial usa la identidad de sala de quien realizó cada acción. Cada versión admite hasta 8 archivos y 8 MB de adjuntos en total.
 
 La sala en línea comienza con su propio registro documental. Los documentos anteriores de Room se consultan en modo local. Dentro de la sala, una pérdida de conexión se muestra en **Documentos** y el formulario puede reintentar el guardado. La confirmación aparece cuando el servidor registra el documento.
 

@@ -35,12 +35,8 @@ def texto(datos: dict, campo: str, minimo: int, maximo: int) -> str:
     raise ErrorEquipo(HTTPStatus.BAD_REQUEST, f"Revisa el campo {campo}.")
 
 
-def perfil(datos: dict) -> tuple:
-    cargo = texto(datos, "cargo", 0, 80)
-    rol = datos.get("rol")
+def foto_perfil(datos: dict) -> str | None:
     foto = datos.get("foto")
-    if rol is not None and (not isinstance(rol, str) or rol not in ROLES):
-        raise ErrorEquipo(HTTPStatus.BAD_REQUEST, "Rol de equipo desconocido.")
     if foto is not None:
         try:
             if not isinstance(foto, str) or not 0 < len(foto) <= 16_384:
@@ -49,7 +45,7 @@ def perfil(datos: dict) -> tuple:
                 raise ValueError()
         except (ValueError, ErrorBase64):
             raise ErrorEquipo(HTTPStatus.BAD_REQUEST, "Foto de perfil inválida.") from None
-    return cargo, rol, foto
+    return foto
 
 
 class Equipo:
@@ -61,7 +57,8 @@ class Equipo:
                 CREATE TABLE IF NOT EXISTS invitaciones (
                     codigo TEXT PRIMARY KEY,
                     vence REAL NOT NULL,
-                    usada INTEGER NOT NULL DEFAULT 0
+                    usada INTEGER NOT NULL DEFAULT 0,
+                    cupo INTEGER NOT NULL DEFAULT 1
                 );
                 CREATE TABLE IF NOT EXISTS integrantes (
                     id TEXT PRIMARY KEY,
@@ -80,12 +77,6 @@ class Equipo:
                     fecha INTEGER NOT NULL,
                     UNIQUE (integrante, id)
                 );
-                CREATE TABLE IF NOT EXISTS invitaciones_documentales (
-                    codigo TEXT PRIMARY KEY REFERENCES invitaciones (codigo),
-                    rol TEXT NOT NULL,
-                    unidad TEXT NOT NULL,
-                    sensible INTEGER NOT NULL
-                );
                 CREATE TABLE IF NOT EXISTS integrantes_documentales (
                     id TEXT PRIMARY KEY REFERENCES integrantes (id),
                     rol TEXT NOT NULL,
@@ -94,6 +85,9 @@ class Equipo:
                 );
             """)
             db.execute("BEGIN IMMEDIATE")
+            columnas_invitacion = {fila["name"] for fila in db.execute("PRAGMA table_info(invitaciones)")}
+            if "cupo" not in columnas_invitacion:
+                db.execute("ALTER TABLE invitaciones ADD COLUMN cupo INTEGER NOT NULL DEFAULT 1")
             columnas = {fila["name"] for fila in db.execute("PRAGMA table_info(integrantes)")}
             if "rol" not in columnas:
                 db.execute("ALTER TABLE integrantes ADD COLUMN rol TEXT")
@@ -116,43 +110,15 @@ class Equipo:
         finally:
             db.close()
 
-    def invitar(self, cantidad: int, permiso: tuple[str, str, bool] | None = None) -> list[str]:
-        if permiso is not None:
-            rol, unidad, sensible = permiso
-            if (rol not in ROLES or len(unidad) > 80 or
-                    (rol in {"JEFATURA", "ADMINISTRATIVO"} and not unidad.strip()) or
-                    (sensible and rol not in {"ADMINISTRATIVO", "RECURSOS_HUMANOS"})):
-                raise ValueError("Revisa el rol, la unidad y el permiso de antecedentes sensibles.")
+    def invitar(self, cantidad: int, cupo: int = 1) -> list[str]:
+        if not 0 <= cantidad <= 10 or not 1 <= cupo <= 30:
+            raise ValueError("Usa hasta 10 invitaciones y entre 1 y 30 cuentas por invitación.")
         codigos = [secrets.token_urlsafe(15) for _ in range(cantidad)]
         with self.conexion() as db:
-            db.executemany("INSERT INTO invitaciones(codigo, vence) VALUES (?, ?)", [
-                (huella(codigo), self.ahora() + INVITACION_SEGUNDOS) for codigo in codigos
+            db.executemany("INSERT INTO invitaciones(codigo, vence, cupo) VALUES (?, ?, ?)", [
+                (huella(codigo), self.ahora() + INVITACION_SEGUNDOS, cupo) for codigo in codigos
             ])
-            if permiso is not None:
-                db.executemany("INSERT INTO invitaciones_documentales VALUES (?, ?, ?, ?)",
-                               [(huella(codigo), rol, unidad.strip(), sensible) for codigo in codigos])
         return codigos
-
-    def unirse(self, datos: dict) -> dict:
-        codigo = texto(datos, "codigo", 1, 64)
-        nombre = texto(datos, "nombre", 1, 60)
-        cargo, rol, foto = perfil(datos)
-        identidad = str(uuid.uuid4())
-        token = secrets.token_urlsafe(32)
-        with self.conexion() as db:
-            usada = db.execute(
-                "UPDATE invitaciones SET usada = 1 WHERE codigo = ? AND vence > ? AND usada = 0",
-                (huella(codigo), self.ahora())
-            )
-            if usada.rowcount != 1:
-                raise ErrorEquipo(HTTPStatus.FORBIDDEN, "Invitación inválida, vencida o usada.")
-            db.execute("INSERT INTO integrantes (id, token, nombre, cargo, rol, foto) VALUES (?, ?, ?, ?, ?, ?)",
-                       (identidad, huella(token), nombre, cargo, rol, foto))
-            db.execute("""
-                INSERT INTO integrantes_documentales (id, rol, unidad, sensible)
-                SELECT ?, rol, unidad, sensible FROM invitaciones_documentales WHERE codigo = ?
-            """, (identidad, huella(codigo)))
-        return {"id": identidad, "token": token}
 
     def integrante(self, db, autorizacion: str) -> str:
         tipo, _, token = autorizacion.partition(" ")
@@ -185,9 +151,8 @@ class Equipo:
             if "perfil" in datos:
                 if not isinstance(datos["perfil"], dict):
                     raise ErrorEquipo(HTTPStatus.BAD_REQUEST, "Perfil de equipo inválido.")
-                cargo, rol, foto = perfil(datos["perfil"])
-                db.execute("UPDATE integrantes SET cargo = ?, rol = ?, foto = ? WHERE id = ?",
-                           (cargo, rol, foto, identidad))
+                foto = foto_perfil(datos["perfil"])
+                db.execute("UPDATE integrantes SET foto = ? WHERE id = ?", (foto, identidad))
 
     def enviar(self, autorizacion: str, datos: dict) -> dict:
         identificador = texto(datos, "id", 36, 36)
@@ -252,5 +217,5 @@ class Equipo:
         return {
             "miembros": miembros,
             "mensajes": [dict(fila, respuesta=json.loads(fila["respuesta"]) if fila["respuesta"] else None) for fila in mensajes],
-            "versionGrupo": 3,
+            "versionGrupo": 4,
         }

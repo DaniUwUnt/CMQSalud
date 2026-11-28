@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import retrofit2.HttpException
 import java.io.File
 import java.security.MessageDigest
 import java.util.Base64
@@ -48,12 +49,24 @@ class EquipoRepository(
         VinculoEquipo(datos.getString("id"), datos.getString("token"))
     }.getOrNull()
 
-    suspend fun unirse(id: String, codigo: String, alias: String): VinculoEquipo {
+    fun nombreDeCuenta(id: String): String = auth.sesionActual()?.takeIf { it.id == id }?.nombre.orEmpty()
+
+    fun requiereConfirmacion(id: String): Boolean = auth.sesionEquipo(id, baseUrl) == null
+
+    suspend fun unirse(id: String, codigo: String, clave: String): VinculoEquipo {
+        val servicio = requireNotNull(api)
         val perfil = perfilCompartido(id)
-        require(codigo.isNotBlank() && alias.isNotBlank()) { "Escribe la invitación y tu alias de prueba." }
-        val vinculo = requireNotNull(api).unirse(
-            InvitacionEquipo(codigo.trim(), alias.trim(), perfil.cargo, perfil.rol, perfil.foto)
-        )
+        require(codigo.isNotBlank()) { "Escribe el código de invitación." }
+        val token = auth.sesionEquipo(id, baseUrl) ?: run {
+            require(clave.isNotBlank()) { "Confirma la contraseña de tu cuenta." }
+            auth.confirmarCuentaEquipo(id, baseUrl, servicio, clave)
+        }
+        val vinculo = try {
+            servicio.unirse("Bearer ${token}", InvitacionEquipo(codigo.trim(), perfil.foto))
+        } catch (error: HttpException) {
+            if (error.code() == 401) auth.olvidarSesionEquipo(id, baseUrl)
+            throw error
+        }
         withContext(Dispatchers.IO) {
             usuarioActivo(id)
             val datos = JSONObject().put("origen", baseUrl).put("id", vinculo.id).put("token", vinculo.token)
@@ -76,6 +89,7 @@ class EquipoRepository(
         val version = auth.cambios.value
         perfilEnCache?.let { (cuenta, cambio, perfil) -> if (cuenta == id && cambio == version) return perfil }
         val avatar = withContext(Dispatchers.IO) { auth.avatarEquipo(id, id) }
+        // Los servidores anteriores esperan estos datos en presencia. El directorio actual toma el rol de la cuenta.
         return PerfilEquipoRemoto(usuario.cargo, usuario.rol.name, avatar).also {
             perfilEnCache = Triple(id, version, it)
         }

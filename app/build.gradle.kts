@@ -22,8 +22,8 @@ android {
         applicationId = "cl.duoc.cmqsalud"
         minSdk = 26
         targetSdk = 35
-        versionCode = 27
-        versionName = "1.9.7-ev3"
+        versionCode = 28
+        versionName = "1.9.8-ev3"
         buildConfigField("String", "CATALOGO_BASE_URL", "\"${catalogoHttps.orEmpty()}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

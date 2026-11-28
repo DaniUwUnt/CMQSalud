@@ -8,6 +8,8 @@ from uuid import uuid4
 
 from documentos_en_linea import DocumentosEnLinea
 from equipo import Equipo, ErrorEquipo
+from cuentas_equipo import CuentasEquipo
+from test_equipo import ADMINISTRACION, cuenta_prueba, verificar_cuenta
 
 
 class DocumentosEnLineaTest(unittest.TestCase):
@@ -15,6 +17,8 @@ class DocumentosEnLineaTest(unittest.TestCase):
         temporal = self.enterContext(TemporaryDirectory())
         self.equipo = Equipo(Path(temporal) / "piloto.sqlite3")
         self.mesa = DocumentosEnLinea(self.equipo)
+        self.cuentas = CuentasEquipo(self.equipo, ADMINISTRACION.removeprefix("Bearer "))
+        self.codigo, = self.equipo.invitar(1, cupo=8)
         self.rrhh, _ = self.unir("RECURSOS_HUMANOS", "Personas", sensibles=True)
         self.carga, _ = self.unir("ADMINISTRATIVO", "Archivo", "Operaciones")
         self.titular, self.id_titular = self.unir("FUNCIONARIO", "Titular", "Operaciones")
@@ -22,9 +26,11 @@ class DocumentosEnLineaTest(unittest.TestCase):
         self.jefe, _ = self.unir("JEFATURA", "Jefatura", "Operaciones")
 
     def unir(self, rol, alias, unidad="", sensibles=False):
-        permiso = (rol, unidad, sensibles) if rol else None
-        codigo, = self.equipo.invitar(1, permiso)
-        persona = self.equipo.unirse({"codigo": codigo, "nombre": alias, "cargo": "", "rol": "RECURSOS_HUMANOS"})
+        cuenta = cuenta_prueba(alias, rol, unidad, sensibles)
+        self.cuentas.publicar(ADMINISTRACION, {"cuentas": [cuenta]})
+        persona = self.cuentas.unirse(verificar_cuenta(self.cuentas, cuenta), {
+            "codigo": self.codigo, "rol": "RECURSOS_HUMANOS",
+        })
         return "Bearer " + persona["token"], persona["id"]
 
     def datos(self, tipo="Certificado"):
@@ -62,11 +68,7 @@ class DocumentosEnLineaTest(unittest.TestCase):
             self.mesa.descargar(self.otro, doc["id"], archivo)
         self.assertEqual(HTTPStatus.FORBIDDEN, fuera_de_unidad.exception.estado)
 
-    def test_rol_documental_proviene_de_la_invitacion(self):
-        chat, _ = self.unir(None, "Solo chat")
-        with self.assertRaises(ErrorEquipo) as sin_permiso:
-            self.mesa.consultar(chat)
-        self.assertEqual(HTTPStatus.FORBIDDEN, sin_permiso.exception.estado)
+    def test_rol_documental_proviene_de_la_cuenta(self):
         self.equipo.presencia(self.carga, {"enLinea": True, "perfil": {"cargo": "", "rol": "RECURSOS_HUMANOS"}})
         self.assertEqual("ADMINISTRATIVO", self.mesa.consultar(self.carga)["cuenta"]["rol"])
         self.mesa.cargar(self.carga, self.datos())

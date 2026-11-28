@@ -81,7 +81,7 @@ class EquipoViewModel(
                             proximaPresencia = 0L
                             if (error is HttpException && error.code() == 401) {
                                 abandonarVinculo()
-                                _accion.update { it.copy(error = "La invitación ya no está vigente. Puedes ingresar otra.") }
+                                _accion.update { it.copy(error = "La cuenta se desconectó del grupo. Vuelve a ingresar si sigue habilitada.") }
                             } else {
                                 _compartido.update { it.copy(sinConexion = true) }
                             }
@@ -106,9 +106,12 @@ class EquipoViewModel(
         }
     }
 
-    fun unirse(codigo: String, alias: String, alUnirse: () -> Unit) = actuar {
+    val nombreDeCuenta get() = repositorio.nombreDeCuenta(usuarioId)
+    fun requiereConfirmacion() = repositorio.requiereConfirmacion(usuarioId)
+
+    fun unirse(codigo: String, clave: String, alUnirse: () -> Unit) = actuar {
         check(vinculo.value == null)
-        val nuevo = repositorio.unirse(usuarioId, codigo, alias)
+        val nuevo = repositorio.unirse(usuarioId, codigo, clave)
         _enviosFallidos.value = emptyList()
         _compartido.value = EstadoGrupoCompartido(nuevo.id)
         vinculo.value = nuevo
@@ -202,8 +205,10 @@ class EquipoViewModel(
                 alFallar()
                 _accion.value = EstadoAccionEquipo(error = when (error) {
                     is HttpException -> when (error.code()) {
-                        403 -> "La invitación no es válida, venció o ya se usó."
-                        404 -> "El servicio de prueba todavía no tiene un grupo compartido."
+                        401 -> "La sala no pudo confirmar tu cuenta. Revisa la contraseña o consulta al administrador."
+                        403 -> "La invitación no es válida, venció o se completaron sus cupos."
+                        404 -> "Conéctate a la versión del servidor que admite cuentas de Equipo."
+                        429 -> "Espera un minuto antes de volver a intentar."
                         else -> "No se pudo completar la operación (HTTP ${error.code()})."
                     }
                     is IOException -> "No se pudo conectar. Revisa la red y vuelve a intentar."

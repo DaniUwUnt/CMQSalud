@@ -10,9 +10,16 @@ import retrofit2.http.Header
 import retrofit2.http.POST
 import retrofit2.http.PUT
 
-data class InvitacionEquipo(
-    val codigo: String, val nombre: String, val cargo: String, val rol: String, val foto: String?
+data class InvitacionEquipo(val codigo: String, val foto: String?)
+data class IngresoEquipo(val correo: String, val clave: String)
+data class SesionEquipo(val token: String, val segundos: Long)
+data class CuentaParaEquipo(
+    val id: String, val correo: String, val nombre: String, val cargo: String,
+    val rol: String, val unidad: String, val accesoSensible: Boolean, val habilitada: Boolean,
+    val salt: String, val claveHash: String
 )
+data class CuentasParaEquipo(val cuentas: List<CuentaParaEquipo>)
+data class PublicacionCuentas(val total: Int)
 data class VinculoEquipo(val id: String, val token: String)
 data class PerfilEquipoRemoto(val cargo: String, val rol: String, val foto: String?)
 data class PresenciaEquipo(val enLinea: Boolean, val perfil: PerfilEquipoRemoto? = null, val escribiendo: Boolean = false)
@@ -20,8 +27,17 @@ data class EnvioEquipo(val id: String, val texto: String, val respuestaA: Refere
 data class GrupoEquipo(val miembros: List<MiembroEquipo>, val mensajes: List<MensajeEquipo>, val versionGrupo: Int = 0)
 
 interface EquipoApiService {
+    @POST("equipo/sesiones")
+    suspend fun iniciarSesion(@Body ingreso: IngresoEquipo): SesionEquipo
+
+    @PUT("equipo/cuentas")
+    suspend fun publicarCuentas(
+        @Header("Authorization") autorizacion: String,
+        @Body cuentas: CuentasParaEquipo
+    ): PublicacionCuentas
+
     @POST("equipo/integrantes")
-    suspend fun unirse(@Body invitacion: InvitacionEquipo): VinculoEquipo
+    suspend fun unirse(@Header("Authorization") autorizacion: String, @Body invitacion: InvitacionEquipo): VinculoEquipo
 
     @GET("equipo")
     suspend fun consultar(@Header("Authorization") autorizacion: String): GrupoEquipo

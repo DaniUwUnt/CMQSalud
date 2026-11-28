@@ -45,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -66,12 +67,14 @@ private data class ConfirmacionAdmin(val cuenta: CuentaAdministrable, val accion
 fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrirAuditoria: () -> Unit, onCrearCuenta: () -> Unit) {
     val autenticacion by viewModel.estado.collectAsStateWithLifecycle()
     val admin by viewModel.administracion.collectAsStateWithLifecycle()
+    val servidor by viewModel.servidorEquipo.collectAsStateWithLifecycle()
     var busqueda by rememberSaveable { mutableStateOf("") }
     var verActividad by rememberSaveable { mutableStateOf(false) }
     var confirmacion by remember { mutableStateOf<ConfirmacionAdmin?>(null) }
 
     var editarPermisos by remember { mutableStateOf<CuentaAdministrable?>(null) }
     var editarCorreo by remember { mutableStateOf<CuentaAdministrable?>(null) }
+    var publicarCuentas by remember { mutableStateOf(false) }
 
     LaunchedEffect(autenticacion.usuario?.correo) { viewModel.actualizarCuentasAdmin() }
     val correoActual = autenticacion.usuario?.correo
@@ -118,6 +121,10 @@ fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrir
             }
             item {
                 Button(onClick = onCrearCuenta, modifier = Modifier.fillMaxWidth()) { Text("Crear cuenta") }
+                if (servidor.isNotBlank()) {
+                    OutlinedButton(onClick = { publicarCuentas = true }, enabled = !admin.procesando,
+                        modifier = Modifier.fillMaxWidth()) { Text("Publicar cuentas en Equipo") }
+                }
                 Text("Usuarios registrados", style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold)
                 Text("Busca una cuenta y abre sus opciones solo cuando necesites administrarla.",
@@ -241,6 +248,33 @@ fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrir
                 }) { Text("Guardar permisos") }
             },
             dismissButton = { TextButton(enabled = !procesando, onClick = { editarPermisos = null }) { Text("Cancelar") } }
+        )
+    }
+
+    if (publicarCuentas) {
+        var codigo by remember { mutableStateOf("") }
+        var enviado by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { if (!admin.procesando) publicarCuentas = false },
+            title = { Text("Publicar cuentas del piloto") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Envía las cuentas, permisos y verificadores de contraseña a ${java.net.URI(servidor).host}. Usa el dispositivo donde el administrador gestiona las cuentas ficticias del equipo.")
+                    OutlinedTextField(codigo, { codigo = it }, label = { Text("Código privado de administración") },
+                        singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
+                    if (enviado) admin.mensaje?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = codigo.isNotBlank() && !admin.procesando, onClick = {
+                    enviado = true
+                    viewModel.publicarCuentasEnEquipo(codigo) { publicarCuentas = false }
+                }) { Text(if (admin.procesando) "Publicando…" else "Publicar") }
+            },
+            dismissButton = {
+                TextButton(enabled = !admin.procesando, onClick = { publicarCuentas = false }) { Text("Cancelar") }
+            }
         )
     }
 

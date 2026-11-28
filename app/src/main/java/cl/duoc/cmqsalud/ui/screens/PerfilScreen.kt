@@ -47,13 +47,15 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import cl.duoc.cmqsalud.ui.components.AppHeader
 import cl.duoc.cmqsalud.ui.components.AvatarPerfil
+import cl.duoc.cmqsalud.data.RolDemo
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
 
 @Composable
 fun PerfilScreen(
     viewModel: AuthViewModel, onVolver: () -> Unit, onCerrarSesion: () -> Unit,
     onSeguimiento: () -> Unit, onActivarBiometria: (String) -> Unit,
-    notificacionesActivas: Boolean, onConfigurarAvisos: (Boolean) -> Unit
+    notificacionesActivas: Boolean, onConfigurarAvisos: (Boolean) -> Unit,
+    rolEquipo: RolDemo? = null
 ) {
     var perfil by remember { mutableStateOf(viewModel.perfilActual()) }
     var region by remember { mutableStateOf(perfil?.region.orEmpty()) }
@@ -114,7 +116,7 @@ fun PerfilScreen(
                         TextoPerfil("Fijo", datosPerfil.fijo)
                         TextoPerfil("Región", datosPerfil.region)
                         TextoPerfil("Comuna", datosPerfil.comuna)
-                        Text("Rol: ${datosPerfil.rol.etiqueta}", color = MaterialTheme.colorScheme.primary)
+                        Text("Rol: ${(rolEquipo ?: datosPerfil.rol).etiqueta}", color = MaterialTheme.colorScheme.primary)
                     }
                 }
                 PreferenciasNotificaciones(notificacionesActivas, onConfigurarAvisos)

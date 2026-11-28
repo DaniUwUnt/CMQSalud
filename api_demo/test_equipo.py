@@ -1,11 +1,30 @@
 from http import HTTPStatus
 from base64 import b64encode
+from hashlib import pbkdf2_hmac
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from uuid import uuid4
 
 from equipo import Equipo, ErrorEquipo, ESCRITURA_SEGUNDOS, INVITACION_SEGUNDOS, PRESENCIA_SEGUNDOS
+from cuentas_equipo import CuentasEquipo
+
+
+ADMINISTRACION = "Bearer clave-privada-del-ensayo"
+CLAVE = "Ensayo2026"
+SALT = bytes(range(16))
+VERIFICADOR = pbkdf2_hmac("sha256", CLAVE.encode(), SALT, 120_000)
+
+
+def cuenta_prueba(nombre, rol="FUNCIONARIO", unidad="", sensible=False):
+    identidad = str(uuid4())
+    return dict(id=identidad, correo=identidad + "@cmq.test", nombre=nombre, cargo="Ficticio", rol=rol,
+                unidad=unidad, accesoSensible=sensible, habilitada=True, salt=b64encode(SALT).decode(),
+                claveHash=b64encode(VERIFICADOR).decode())
+
+
+def verificar_cuenta(cuentas, cuenta):
+    return "Bearer " + cuentas.iniciar_sesion({"correo": cuenta["correo"], "clave": CLAVE})["token"]
 
 
 class EquipoTest(unittest.TestCase):
@@ -14,24 +33,28 @@ class EquipoTest(unittest.TestCase):
         self.ruta = Path(temporal) / "equipo.sqlite3"
         self.instante = 10_000
         self.equipo = Equipo(self.ruta, lambda: self.instante)
+        self.cuentas = CuentasEquipo(self.equipo, ADMINISTRACION.removeprefix("Bearer "))
 
-    def integrar(self, codigo, alias):
-        return self.equipo.unirse({"codigo": codigo, "nombre": alias, "cargo": "Ficticio"})
+    def integrar(self, codigo, nombre, rol="FUNCIONARIO"):
+        cuenta = cuenta_prueba(nombre, rol, "Operaciones")
+        self.cuentas.publicar(ADMINISTRACION, {"cuentas": [cuenta]})
+        return self.cuentas.unirse(verificar_cuenta(self.cuentas, cuenta), {"codigo": codigo})
 
     def test_perfil_actualizado_aparece_en_directorio_y_mensajes(self):
         primera, segunda = self.equipo.invitar(2)
-        autor = self.integrar(primera, "Demo Uno")
+        autor = self.integrar(primera, "Demo Uno", "ADMINISTRATIVO")
         lector = self.integrar(segunda, "Demo Dos")
         auth_autor = "Bearer " + autor["token"]
         auth_lector = "Bearer " + lector["token"]
         foto = b64encode(bytes([255, 216, 255, 217])).decode()
         self.equipo.presencia(auth_autor, {"enLinea": True, "perfil": {
-            "cargo": "Archivo de prueba", "rol": "ADMINISTRATIVO", "foto": foto,
+            "cargo": "Cargo no verificado", "rol": "RECURSOS_HUMANOS", "foto": foto,
         }})
         self.equipo.enviar(auth_autor, {"id": str(uuid4()), "texto": "Evidencia recibida"})
         grupo = self.equipo.consultar(auth_lector)
         miembro = next(i for i in grupo["miembros"] if i["id"] == autor["id"])
         self.assertEqual(foto, miembro["foto"])
+        self.assertEqual("Ficticio", miembro["cargo"])
         self.assertEqual("ADMINISTRATIVO", grupo["mensajes"][0]["rolAutor"])
         self.equipo.presencia(auth_autor, {"enLinea": True, "perfil": {
             "cargo": "Archivo de prueba", "rol": "ADMINISTRATIVO",
@@ -49,6 +72,54 @@ class EquipoTest(unittest.TestCase):
         with self.assertRaises(ErrorEquipo) as vencida:
             self.integrar(segunda, "Cuenta fuera de plazo")
         self.assertEqual(HTTPStatus.FORBIDDEN, vencida.exception.estado)
+
+    def test_invitacion_comun_identifica_las_cuentas_confirmadas(self):
+        perfiles = [cuenta_prueba("Archivo", "ADMINISTRATIVO", "Operaciones"),
+                    cuenta_prueba("Personas", "RECURSOS_HUMANOS"),
+                    cuenta_prueba("Funcionario")]
+        self.cuentas.publicar(ADMINISTRACION, {"cuentas": perfiles})
+        codigo, = self.equipo.invitar(1, cupo=2)
+        with self.assertRaises(ErrorEquipo) as sin_cuenta:
+            self.cuentas.unirse("", {"codigo": codigo, "rol": "ADMINISTRADOR"})
+        self.assertEqual(HTTPStatus.UNAUTHORIZED, sin_cuenta.exception.estado)
+        sesiones = [verificar_cuenta(self.cuentas, perfil) for perfil in perfiles]
+        primero = self.cuentas.unirse(sesiones[0], {"codigo": codigo, "rol": "RECURSOS_HUMANOS", "nombre": "Otro"})
+        repetido = self.cuentas.unirse(sesiones[0], {"codigo": codigo})
+        segundo = self.cuentas.unirse(sesiones[1], {"codigo": codigo})
+        self.assertEqual(perfiles[0]["id"], primero["id"])
+        self.assertEqual(primero["id"], repetido["id"])
+        self.assertEqual(perfiles[1]["id"], segundo["id"])
+        with self.assertRaises(ErrorEquipo) as sin_cupo:
+            self.cuentas.unirse(sesiones[2], {"codigo": codigo})
+        self.assertEqual(HTTPStatus.FORBIDDEN, sin_cupo.exception.estado)
+        grupo = self.equipo.consultar("Bearer " + segundo["token"])
+        self.assertEqual({"Archivo": "ADMINISTRATIVO", "Personas": "RECURSOS_HUMANOS"},
+                         {p["nombre"]: p["rol"] for p in grupo["miembros"]})
+
+    def test_solo_la_administracion_actualiza_y_bloquea_el_acceso(self):
+        cuenta = cuenta_prueba("Titular")
+        with self.assertRaises(ErrorEquipo) as sin_autorizacion:
+            self.cuentas.publicar("Bearer otro", {"cuentas": [cuenta]})
+        self.assertEqual(HTTPStatus.FORBIDDEN, sin_autorizacion.exception.estado)
+        self.cuentas.publicar(ADMINISTRACION, {"cuentas": [cuenta]})
+        with self.assertRaises(ErrorEquipo) as clave_invalida:
+            self.cuentas.iniciar_sesion({"correo": cuenta["correo"], "clave": "Inválida2026"})
+        self.assertEqual(HTTPStatus.UNAUTHORIZED, clave_invalida.exception.estado)
+        codigo, = self.equipo.invitar(1)
+        sesion = verificar_cuenta(self.cuentas, cuenta)
+        persona = self.cuentas.unirse(sesion, {"codigo": codigo})
+        auth = "Bearer " + persona["token"]
+        cuenta["rol"] = "RECURSOS_HUMANOS"
+        self.cuentas.publicar(ADMINISTRACION, {"cuentas": [cuenta]})
+        self.assertEqual("RECURSOS_HUMANOS", self.equipo.consultar(auth)["miembros"][0]["rol"])
+        cuenta["habilitada"] = False
+        self.cuentas.publicar(ADMINISTRACION, {"cuentas": [cuenta]})
+        with self.assertRaises(ErrorEquipo) as bloqueo:
+            self.equipo.consultar(auth)
+        self.assertEqual(HTTPStatus.UNAUTHORIZED, bloqueo.exception.estado)
+        with self.assertRaises(ErrorEquipo) as anterior:
+            self.cuentas.unirse(sesion, {"codigo": codigo})
+        self.assertEqual(HTTPStatus.UNAUTHORIZED, anterior.exception.estado)
 
     def test_presencia_vence_y_aviso_de_salida_es_inmediato(self):
         codigo, = self.equipo.invitar(1)

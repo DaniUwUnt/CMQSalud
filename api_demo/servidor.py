@@ -3,11 +3,13 @@
 import argparse
 import json
 import re
+import secrets
 import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
+from cuentas_equipo import CuentasEquipo
 from documentos import MAX_PUBLICACION
 from documentos_en_linea import DocumentosEnLinea
 from equipo import Equipo, ErrorEquipo
@@ -17,8 +19,9 @@ CATALOGO = Path(__file__).with_name("tipos-documento.json")
 RUTA = "/tipos-documento"
 
 
-def crear_handler(demora: float, escenario: str, equipo=None):
+def crear_handler(demora: float, escenario: str, equipo=None, clave_administracion=None):
     documentos = DocumentosEnLinea(equipo) if equipo is not None else None
+    cuentas = CuentasEquipo(equipo, clave_administracion) if equipo is not None else None
 
     class CatalogoHandler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -78,8 +81,15 @@ def crear_handler(demora: float, escenario: str, equipo=None):
                 match self.command, ruta:
                     case "GET", "/equipo":
                         self.enviar(HTTPStatus.OK, equipo.consultar(autorizacion))
+                    case "POST", "/equipo/sesiones":
+                        self.enviar(HTTPStatus.CREATED, cuentas.iniciar_sesion(self.leer_json(65_536)))
+                    case "PUT", "/equipo/cuentas":
+                        cuentas.autorizar_administracion(autorizacion)
+                        resultado = cuentas.publicar(autorizacion, self.leer_json(131_072))
+                        documentos.publicar_cambio()
+                        self.enviar(HTTPStatus.OK, resultado)
                     case "POST", "/equipo/integrantes":
-                        integrante = equipo.unirse(self.leer_json())
+                        integrante = cuentas.unirse(autorizacion, self.leer_json())
                         documentos.publicar_cambio()
                         self.enviar(HTTPStatus.CREATED, integrante)
                     case "PUT", "/equipo/presencia":
@@ -149,8 +159,8 @@ def main():
     parser.add_argument("--escenario", choices=("ok", "error"), default="ok", help="Responde HTTP 200 o 503.")
     parser.add_argument("--equipo-db", type=Path, default=Path(__file__).with_name("equipo.sqlite3"))
     parser.add_argument("--invitaciones", type=int, default=0, help="Cantidad de invitaciones de prueba (0 a 10).")
-    parser.add_argument("--permiso", action="append", default=[],
-                        help="Invitación documental ROL:UNIDAD. Añade :sensibles si corresponde.")
+    parser.add_argument("--cupo", type=int, default=0, help="Genera una invitación común para esta cantidad de cuentas.")
+    parser.add_argument("--administrar-cuentas", action="store_true", help="Genera un código privado para publicar las cuentas del piloto.")
     parser.add_argument("--puerto", type=int, default=8765, help="Puerto local. Usa 0 para elegir uno libre.")
     args = parser.parse_args()
     if not 0 <= args.demora <= 5:
@@ -159,26 +169,21 @@ def main():
         parser.error("Indica entre 0 y 10 invitaciones.")
     if not 0 <= args.puerto <= 65535:
         parser.error("Indica un puerto local válido.")
-    permisos = []
-    for permiso in args.permiso:
-        campos = permiso.split(":")
-        if len(campos) not in {1, 2, 3} or (len(campos) == 3 and campos[2] != "sensibles"):
-            parser.error("Usa --permiso ROL:UNIDAD o ROL:UNIDAD:sensibles.")
-        permisos.append((campos[0], campos[1] if len(campos) > 1 else "", len(campos) == 3))
-    if len(permisos) > 10:
-        parser.error("Genera hasta 10 permisos documentales por ejecución.")
-    equipo = Equipo(args.equipo_db) if args.invitaciones or permisos or args.equipo_db.exists() else None
-    with ThreadingHTTPServer(("127.0.0.1", args.puerto), crear_handler(args.demora, args.escenario, equipo)) as servidor:
+    if not 0 <= args.cupo <= 30:
+        parser.error("Indica entre 1 y 30 cuentas por invitación común.")
+    clave = secrets.token_urlsafe(24) if args.administrar_cuentas else None
+    equipo = Equipo(args.equipo_db) if args.invitaciones or args.cupo or clave or args.equipo_db.exists() else None
+    handler = crear_handler(args.demora, args.escenario, equipo, clave)
+    with ThreadingHTTPServer(("127.0.0.1", args.puerto), handler) as servidor:
         print(f"GET http://127.0.0.1:{servidor.server_port}{RUTA} · escenario {args.escenario}", flush=True)
+        if clave:
+            print(f"Código privado de administración {clave}", flush=True)
         if equipo:
             for codigo in equipo.invitar(args.invitaciones):
                 print(f"Invitación (vence en 20 min) {codigo}", flush=True)
-            for permiso in permisos:
-                try:
-                    codigo, = equipo.invitar(1, permiso=permiso)
-                except ValueError as error:
-                    parser.error(str(error))
-                print(f"Invitación documental {permiso[0]} (vence en 20 min) {codigo}", flush=True)
+            if args.cupo:
+                codigo, = equipo.invitar(1, args.cupo)
+                print(f"Invitación común para {args.cupo} cuentas (vence en 20 min) {codigo}", flush=True)
         try:
             servidor.serve_forever()
         except KeyboardInterrupt:

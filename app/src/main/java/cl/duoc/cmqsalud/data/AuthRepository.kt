@@ -2,6 +2,11 @@ package cl.duoc.cmqsalud.data
 
 import android.content.Context
 import android.net.Uri
+import android.os.SystemClock
+import cl.duoc.cmqsalud.data.remote.CuentaParaEquipo
+import cl.duoc.cmqsalud.data.remote.CuentasParaEquipo
+import cl.duoc.cmqsalud.data.remote.EquipoApiService
+import cl.duoc.cmqsalud.data.remote.IngresoEquipo
 import cl.duoc.cmqsalud.model.MiembroEquipo
 import cl.duoc.cmqsalud.model.ContrasenaRegistro
 import javax.crypto.Cipher
@@ -86,6 +91,8 @@ class AuthRepository(context: Context) {
     )
     private val biometria = AccesoBiometrico(context.applicationContext)
     private val fotos = FotosPerfil(context.applicationContext)
+    private data class VerificacionEquipo(val cuenta: String, val origen: String, val token: String, val vence: Long)
+    private var verificacionEquipo: VerificacionEquipo? = null
 
     private val _cambios = MutableStateFlow(0L)
     val cambios = _cambios.asStateFlow()
@@ -369,8 +376,47 @@ class AuthRepository(context: Context) {
 
     @Synchronized
     fun cerrarSesion() {
+        verificacionEquipo = null
         preferences.edit().remove("sesion").apply()
         refrescar()
+    }
+
+    @Synchronized
+    internal fun sesionEquipo(id: String, origen: String): String? = verificacionEquipo?.takeIf {
+        it.cuenta == id && it.origen == origen && it.vence > SystemClock.elapsedRealtime() && sesionActual()?.id == id
+    }?.token
+
+    @Synchronized
+    internal fun olvidarSesionEquipo(id: String, origen: String) {
+        if (verificacionEquipo?.let { it.cuenta == id && it.origen == origen } == true) verificacionEquipo = null
+    }
+
+    internal suspend fun confirmarCuentaEquipo(
+        id: String, origen: String, api: EquipoApiService, clave: String
+    ): String {
+        val usuario = checkNotNull(sesionActual()?.takeIf { it.id == id })
+        val comprobacion = api.iniciarSesion(IngresoEquipo(usuario.correo, clave))
+        check(comprobacion.token.isNotBlank() && comprobacion.segundos > 0)
+        synchronized(this) {
+            check(sesionActual() == usuario)
+            verificacionEquipo = VerificacionEquipo(
+                id, origen, comprobacion.token, SystemClock.elapsedRealtime() + comprobacion.segundos.coerceAtMost(900) * 1_000
+            )
+        }
+        return comprobacion.token
+    }
+
+    @Synchronized
+    internal fun cuentasParaEquipo(solicitante: String): CuentasParaEquipo {
+        require(esAdministradorActivo(solicitante)) { "Solo el administrador puede publicar cuentas en Equipo." }
+        return CuentasParaEquipo(elementos(cargarCuentas()).map { cuenta ->
+            val usuario = usuarioDe(cuenta)
+            CuentaParaEquipo(
+                usuario.id, usuario.correo, usuario.nombre, usuario.cargo, usuario.rol.name,
+                usuario.unidad, usuario.accesoSensible, cuenta.optBoolean("habilitada", true),
+                cuenta.getString("salt"), cuenta.getString("claveHash")
+            )
+        })
     }
 
     @Synchronized

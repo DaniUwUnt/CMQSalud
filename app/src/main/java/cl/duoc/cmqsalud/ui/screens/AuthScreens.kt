@@ -70,6 +70,7 @@ import cl.duoc.cmqsalud.viewmodel.ModoIngreso
 @Composable
 fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapido: () -> Unit) {
     val estado by viewModel.estado.collectAsStateWithLifecycle()
+    val servidor by viewModel.servidorEquipo.collectAsStateWithLifecycle()
     var correo by rememberSaveable { mutableStateOf("") }
     var clave by remember { mutableStateOf("") }
     var mostrarDialogoRecuperacion by rememberSaveable { mutableStateOf(false) }
@@ -145,6 +146,18 @@ fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapi
             ) {
                 if (estado.procesando) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
                 else Text("Iniciar sesión")
+            }
+            if (servidor.isNotBlank()) {
+                OutlinedButton(
+                    onClick = {
+                        if (cuentaRecordada != null) viewModel.iniciarSesionRecordada(clave, conEquipo = true)
+                        else viewModel.iniciarSesion(correo, clave, conEquipo = true)
+                    },
+                    enabled = !estado.procesando,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Iniciar sesión con Equipo") }
+                Text("Verifica tu cuenta del piloto en ${java.net.URI(servidor).host}.",
+                    style = MaterialTheme.typography.bodySmall)
             }
             if (cuentaRecordada != null) {
                 TextButton(enabled = !estado.procesando, onClick = olvidarAccesoRapido) {

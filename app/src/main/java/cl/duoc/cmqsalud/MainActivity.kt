@@ -39,11 +39,11 @@ class MainActivity : FragmentActivity() {
         CoroutineScope(Dispatchers.IO).launch {
             runCatching { LimpiezaPapelera.ejecutar(applicationContext) }
         }
-        val authFactory = AuthViewModelFactory(AuthRepository(applicationContext))
+        val servidor = ConfiguracionServidor(applicationContext)
+        val authFactory = AuthViewModelFactory(AuthRepository(applicationContext), servidor)
         val authViewModel = ViewModelProvider(this, authFactory)[AuthViewModel::class.java]
         val docRepository = DocumentoRepository(database, authViewModel.repository, applicationContext)
         val docFactory = DocumentoViewModelFactory(docRepository)
-        val servidor = ConfiguracionServidor(applicationContext)
         val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this),
             object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(resultado: BiometricPrompt.AuthenticationResult) {
