@@ -140,6 +140,10 @@ class AuthViewModel(
         _estado.update { it.copy(procesando = true) }
         viewModelScope.launch {
             val errorLocal = withContext(Dispatchers.Default) { autenticar() }
+            val servidor = servidorEquipo.value
+            if (errorLocal == null && !conEquipo && ConfiguracionServidor.accesoDirecto(servidor)) {
+                withContext(Dispatchers.IO) { repository.entrarEnModoLocal(servidor) }
+            }
             val error = errorLocal ?: if (conEquipo) verificarIngresoEnEquipo(clave) else null
             _estado.update {
                 it.copy(procesando = false, usuario = if (error == null) repository.sesionActual() else null,
@@ -153,7 +157,12 @@ class AuthViewModel(
         return try {
             require(servidor.isNotBlank()) { "Configura la dirección del servidor desde Equipo." }
             val id = checkNotNull(repository.sesionActual()).id
-            repository.confirmarCuentaEquipo(id, servidor, RetrofitCatalogo.crearEquipo(servidor), clave)
+            val api = RetrofitCatalogo.crearEquipo(servidor)
+            if (ConfiguracionServidor.accesoDirecto(servidor)) {
+                repository.conectarCuentaEquipo(id, servidor, api, clave)
+            } else {
+                repository.confirmarCuentaEquipo(id, servidor, api, clave)
+            }
             null
         } catch (error: CancellationException) {
             repository.cerrarSesion()
@@ -162,6 +171,7 @@ class AuthViewModel(
             repository.cerrarSesion()
             when ((error as? HttpException)?.code()) {
                 401 -> "La sala no pudo confirmar tu cuenta. Pide al administrador habilitarla en Equipo."
+                403 -> "La sala todavía requiere una invitación. Pide al administrador revisar su configuración."
                 404 -> "El servidor configurado todavía no admite el ingreso con Equipo."
                 429 -> "Espera un minuto antes de volver a intentar."
                 else -> "No se pudo confirmar tu cuenta con el servidor de Equipo."

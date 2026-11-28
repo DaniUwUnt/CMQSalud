@@ -7,6 +7,7 @@ import cl.duoc.cmqsalud.data.remote.CuentaParaEquipo
 import cl.duoc.cmqsalud.data.remote.CuentasParaEquipo
 import cl.duoc.cmqsalud.data.remote.EquipoApiService
 import cl.duoc.cmqsalud.data.remote.IngresoEquipo
+import cl.duoc.cmqsalud.data.remote.VinculoEquipo
 import cl.duoc.cmqsalud.model.MiembroEquipo
 import cl.duoc.cmqsalud.model.ContrasenaRegistro
 import javax.crypto.Cipher
@@ -15,6 +16,8 @@ import cl.duoc.cmqsalud.model.ValidacionRut
 import cl.duoc.cmqsalud.model.ReglasRevision
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -91,6 +94,7 @@ class AuthRepository(context: Context) {
     )
     private val biometria = AccesoBiometrico(context.applicationContext)
     private val fotos = FotosPerfil(context.applicationContext)
+    private val vinculos = VinculosEquipo(context)
     private data class VerificacionEquipo(val cuenta: String, val origen: String, val token: String, val vence: Long)
     private var verificacionEquipo: VerificacionEquipo? = null
 
@@ -396,14 +400,38 @@ class AuthRepository(context: Context) {
     ): String {
         val usuario = checkNotNull(sesionActual()?.takeIf { it.id == id })
         val comprobacion = api.iniciarSesion(IngresoEquipo(usuario.correo, clave))
-        check(comprobacion.token.isNotBlank() && comprobacion.segundos > 0)
+        val token = checkNotNull(comprobacion.token)
+        check(token.isNotBlank() && comprobacion.segundos > 0)
         synchronized(this) {
             check(sesionActual() == usuario)
             verificacionEquipo = VerificacionEquipo(
-                id, origen, comprobacion.token, SystemClock.elapsedRealtime() + comprobacion.segundos.coerceAtMost(900) * 1_000
+                id, origen, token, SystemClock.elapsedRealtime() + comprobacion.segundos.coerceAtMost(900) * 1_000
             )
         }
-        return comprobacion.token
+        return token
+    }
+
+    internal suspend fun conectarCuentaEquipo(
+        id: String, origen: String, api: EquipoApiService, clave: String
+    ): VinculoEquipo {
+        val usuario = checkNotNull(sesionActual()?.takeIf { it.id == id })
+        val foto = withContext(Dispatchers.IO) { avatarEquipo(id, id) }
+        val comprobacion = api.iniciarSesion(IngresoEquipo(usuario.correo, clave, conectar = true, foto = foto))
+        val vinculo = requireNotNull(comprobacion.vinculo) { "Esta sala todavía requiere invitación." }
+        check(vinculo.id.isNotBlank() && vinculo.token.isNotBlank())
+        withContext(Dispatchers.IO) {
+            synchronized(this@AuthRepository) {
+                check(sesionActual() == usuario)
+                vinculos.guardar(id, origen, vinculo)
+            }
+        }
+        return vinculo
+    }
+
+    @Synchronized
+    internal fun entrarEnModoLocal(origen: String) {
+        val id = sesionActual()?.id ?: return
+        vinculos.leer(id, origen)?.let { vinculos.borrar(id, origen, it) }
     }
 
     @Synchronized

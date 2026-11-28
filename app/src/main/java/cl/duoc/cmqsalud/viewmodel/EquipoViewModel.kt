@@ -12,6 +12,7 @@ import cl.duoc.cmqsalud.data.remote.VinculoEquipo
 import cl.duoc.cmqsalud.model.MensajeEquipo
 import cl.duoc.cmqsalud.model.ReferenciaMensaje
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,6 +42,7 @@ class EquipoViewModel(
 ) : ViewModel() {
     val grupoLocal = repositorio.grupoLocal(usuarioId)
     val servicioConfigurado = repositorio.servicioConfigurado
+    val accesoDirecto = repositorio.accesoDirecto
     private val vinculo = MutableStateFlow(repositorio.leerVinculo(usuarioId))
     private val _compartido = MutableStateFlow(EstadoGrupoCompartido(miembroId = vinculo.value?.id))
     val compartido = _compartido.asStateFlow()
@@ -56,6 +58,10 @@ class EquipoViewModel(
     private var ultimaEdicion: Long? = null
 
     suspend fun mantenerPresencia() {
+        sincronizacion.withLock {
+            val guardado = withContext(Dispatchers.IO) { repositorio.leerVinculo(usuarioId) }
+            if (vinculo.value != guardado) registrarVinculo(guardado)
+        }
         vinculo.collectLatest { registro ->
             if (registro == null) return@collectLatest
             var perfilEnviado: PerfilEquipoRemoto? = null
@@ -80,7 +86,7 @@ class EquipoViewModel(
                             perfilEnviado = null
                             proximaPresencia = 0L
                             if (error is HttpException && error.code() == 401) {
-                                abandonarVinculo()
+                                abandonarVinculo(registro)
                                 _accion.update { it.copy(error = "La cuenta se desconectó del grupo. Vuelve a ingresar si sigue habilitada.") }
                             } else {
                                 _compartido.update { it.copy(sinConexion = true) }
@@ -107,14 +113,13 @@ class EquipoViewModel(
     }
 
     val nombreDeCuenta get() = repositorio.nombreDeCuenta(usuarioId)
-    fun requiereConfirmacion() = repositorio.requiereConfirmacion(usuarioId)
+    fun requiereConfirmacion() = accesoDirecto || repositorio.requiereConfirmacion(usuarioId)
 
     fun unirse(codigo: String, clave: String, alUnirse: () -> Unit) = actuar {
         check(vinculo.value == null)
-        val nuevo = repositorio.unirse(usuarioId, codigo, clave)
-        _enviosFallidos.value = emptyList()
-        _compartido.value = EstadoGrupoCompartido(nuevo.id)
-        vinculo.value = nuevo
+        val nuevo = if (accesoDirecto) repositorio.conectar(usuarioId, clave)
+            else repositorio.unirse(usuarioId, codigo, clave)
+        registrarVinculo(nuevo)
         alUnirse()
     }
 
@@ -159,7 +164,7 @@ class EquipoViewModel(
         } catch (error: HttpException) {
             if (error.code() != 401) throw error
         }
-        abandonarVinculo()
+        abandonarVinculo(registro)
         alSalir()
     }
 
@@ -184,11 +189,15 @@ class EquipoViewModel(
         _abrirChat.value = false
     }
 
-    private suspend fun abandonarVinculo() {
-        repositorio.borrarVinculo(usuarioId)
+    private suspend fun abandonarVinculo(registro: VinculoEquipo) {
+        repositorio.borrarVinculo(usuarioId, registro)
+        registrarVinculo(null)
+    }
+
+    private fun registrarVinculo(registro: VinculoEquipo?) {
         _enviosFallidos.value = emptyList()
-        _compartido.value = EstadoGrupoCompartido()
-        vinculo.value = null
+        _compartido.value = EstadoGrupoCompartido(miembroId = registro?.id)
+        vinculo.value = registro
     }
 
     private fun actuar(alFallar: () -> Unit = {}, operacion: suspend () -> Unit): Boolean {
@@ -206,7 +215,8 @@ class EquipoViewModel(
                 _accion.value = EstadoAccionEquipo(error = when (error) {
                     is HttpException -> when (error.code()) {
                         401 -> "La sala no pudo confirmar tu cuenta. Revisa la contraseña o consulta al administrador."
-                        403 -> "La invitación no es válida, venció o se completaron sus cupos."
+                        403 -> if (accesoDirecto) "La sala todavía requiere una invitación. Consulta al administrador."
+                            else "La invitación no es válida, venció o se completaron sus cupos."
                         404 -> "Conéctate a la versión del servidor que admite cuentas de Equipo."
                         429 -> "Espera un minuto antes de volver a intentar."
                         else -> "No se pudo completar la operación (HTTP ${error.code()})."

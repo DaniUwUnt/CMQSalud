@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cl.duoc.cmqsalud.data.DatosRegistroUsuario
+import cl.duoc.cmqsalud.data.ConfiguracionServidor
 import cl.duoc.cmqsalud.data.RolDemo
 import cl.duoc.cmqsalud.data.ContratoDemo
 import cl.duoc.cmqsalud.data.admiteDatosSensibles
@@ -71,12 +72,17 @@ import cl.duoc.cmqsalud.viewmodel.ModoIngreso
 fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapido: () -> Unit) {
     val estado by viewModel.estado.collectAsStateWithLifecycle()
     val servidor by viewModel.servidorEquipo.collectAsStateWithLifecycle()
+    val accesoDirecto = ConfiguracionServidor.accesoDirecto(servidor)
     var correo by rememberSaveable { mutableStateOf("") }
     var clave by remember { mutableStateOf("") }
     var mostrarDialogoRecuperacion by rememberSaveable { mutableStateOf(false) }
 
     val cuenta = estado.cuentaRapida
     val cuentaRecordada = cuenta?.takeIf { estado.modoIngreso == ModoIngreso.CONTRASENA_RECORDADA }
+    val iniciar: (Boolean) -> Unit = { conEquipo ->
+        if (cuentaRecordada != null) viewModel.iniciarSesionRecordada(clave, conEquipo)
+        else viewModel.iniciarSesion(correo, clave, conEquipo)
+    }
     val cambiarModo: (ModoIngreso) -> Unit = {
         clave = ""
         viewModel.cambiarModoIngreso(it)
@@ -89,6 +95,7 @@ fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapi
     AuthScaffold(
         titulo = cuentaRecordada?.let { "Hola, ${it.nombre}" } ?: "Bienvenido/a",
         subtitulo = if (cuentaRecordada != null) "Ingresa tu contraseña para continuar."
+            else if (accesoDirecto) "Ingresa a la sala de prueba de Equipo"
             else "Ingresa a tu espacio documental de prueba"
     ) {
         if (cuenta != null && estado.modoIngreso == ModoIngreso.RAPIDO) {
@@ -137,22 +144,19 @@ fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapi
             }
             estado.mensaje?.let { TextoError(it) }
             Button(
-                onClick = {
-                    if (cuentaRecordada != null) viewModel.iniciarSesionRecordada(clave)
-                    else viewModel.iniciarSesion(correo, clave)
-                },
+                onClick = { iniciar(accesoDirecto) },
                 enabled = !estado.procesando,
                 modifier = Modifier.fillMaxWidth().height(50.dp)
             ) {
                 if (estado.procesando) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
                 else Text("Iniciar sesión")
             }
-            if (servidor.isNotBlank()) {
+            if (accesoDirecto) {
+                TextButton(onClick = { iniciar(false) }, enabled = !estado.procesando,
+                    modifier = Modifier.fillMaxWidth()) { Text("Entrar en modo local") }
+            } else if (servidor.isNotBlank()) {
                 OutlinedButton(
-                    onClick = {
-                        if (cuentaRecordada != null) viewModel.iniciarSesionRecordada(clave, conEquipo = true)
-                        else viewModel.iniciarSesion(correo, clave, conEquipo = true)
-                    },
+                    onClick = { iniciar(true) },
                     enabled = !estado.procesando,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Iniciar sesión con Equipo") }

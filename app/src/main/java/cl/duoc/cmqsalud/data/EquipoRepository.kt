@@ -1,7 +1,6 @@
 package cl.duoc.cmqsalud.data
 
 import android.content.Context
-import android.util.AtomicFile
 import cl.duoc.cmqsalud.data.remote.EnvioEquipo
 import cl.duoc.cmqsalud.data.remote.EquipoApiService
 import cl.duoc.cmqsalud.data.remote.GrupoEquipo
@@ -15,12 +14,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import retrofit2.HttpException
-import java.io.File
-import java.security.MessageDigest
-import java.util.Base64
-import java.util.UUID
 
 class EquipoRepository(
     context: Context,
@@ -29,8 +23,9 @@ class EquipoRepository(
     private val api: EquipoApiService?,
     private val baseUrl: String
 ) {
-    private val carpeta = File(context.noBackupFilesDir, "grupo_compartido")
+    private val vinculos = VinculosEquipo(context)
     val servicioConfigurado = api != null
+    val accesoDirecto = ConfiguracionServidor.accesoDirecto(baseUrl)
 
     private var perfilEnCache: Triple<String, Long, PerfilEquipoRemoto>? = null
 
@@ -43,15 +38,19 @@ class EquipoRepository(
         GrupoEquipo(miembros, historial)
     }.flowOn(Dispatchers.IO)
 
-    fun leerVinculo(id: String): VinculoEquipo? = runCatching {
+    fun leerVinculo(id: String): VinculoEquipo? {
         if (api == null || auth.sesionActual()?.id != id) return null
-        val datos = leerArchivo(archivo(id)) ?: leerArchivo(archivoAnterior(id)) ?: return null
-        VinculoEquipo(datos.getString("id"), datos.getString("token"))
-    }.getOrNull()
+        return vinculos.leer(id, baseUrl)
+    }
 
     fun nombreDeCuenta(id: String): String = auth.sesionActual()?.takeIf { it.id == id }?.nombre.orEmpty()
 
     fun requiereConfirmacion(id: String): Boolean = auth.sesionEquipo(id, baseUrl) == null
+
+    suspend fun conectar(id: String, clave: String): VinculoEquipo {
+        require(clave.isNotBlank()) { "Confirma la contraseña de tu cuenta." }
+        return auth.conectarCuentaEquipo(id, baseUrl, requireNotNull(api), clave)
+    }
 
     suspend fun unirse(id: String, codigo: String, clave: String): VinculoEquipo {
         val servicio = requireNotNull(api)
@@ -69,8 +68,7 @@ class EquipoRepository(
         }
         withContext(Dispatchers.IO) {
             usuarioActivo(id)
-            val datos = JSONObject().put("origen", baseUrl).put("id", vinculo.id).put("token", vinculo.token)
-            archivo(id).escribir { it.write(datos.toString().encodeToByteArray()) }
+            vinculos.guardar(id, baseUrl, vinculo)
         }
         return vinculo
     }
@@ -120,13 +118,10 @@ class EquipoRepository(
 
     suspend fun salir(id: String, vinculo: VinculoEquipo) {
         requireNotNull(api).salir(autorizar(id, vinculo))
-        borrarVinculo(id)
     }
 
-    suspend fun borrarVinculo(id: String) = withContext(Dispatchers.IO) {
-        archivo(id).delete()
-        val anterior = archivoAnterior(id)
-        if (leerArchivo(anterior) != null) anterior.delete()
+    suspend fun borrarVinculo(id: String, vinculo: VinculoEquipo) = withContext(Dispatchers.IO) {
+        vinculos.borrar(id, baseUrl, vinculo)
     }
 
     private fun autorizar(id: String, vinculo: VinculoEquipo): String {
@@ -138,13 +133,4 @@ class EquipoRepository(
         "Tu sesión ya no está activa."
     }
 
-    private val huellaServidor = Base64.getUrlEncoder().withoutPadding()
-        .encodeToString(MessageDigest.getInstance("SHA-256").digest(baseUrl.encodeToByteArray()))
-
-    private fun leerArchivo(archivo: AtomicFile) = runCatching {
-        JSONObject(archivo.readFully().decodeToString()).takeIf { it.getString("origen") == baseUrl }
-    }.getOrNull()
-
-    private fun archivo(id: String) = AtomicFile(File(carpeta, "${UUID.fromString(id)}-$huellaServidor.json"))
-    private fun archivoAnterior(id: String) = AtomicFile(File(carpeta, "${UUID.fromString(id)}.json"))
 }

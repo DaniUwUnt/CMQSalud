@@ -1,4 +1,4 @@
-# CMQ Salud 1.9.8-ev3
+# CMQ Salud 1.9.9-ev3
 
 ## Cuentas y alcance de la evaluación
 
@@ -37,6 +37,12 @@ El acceso rápido requiere biometría fuerte compatible y ya configurada. Androi
 **Seguimiento y avisos** incluye documentos pendientes para los revisores autorizados. RR. HH. recibe avisos de los registros y correcciones dentro de su ámbito. Jefatura recibe los de permisos de su unidad. El titular y la cuenta que registra o solicita una corrección reciben el resultado que les corresponde. En la sala en línea el servidor determina qué registros y decisiones puede consultar cada cuenta.
 
 ## Catálogo y grupo compartido de prueba
+
+La APK preparada para una sala incluye su dirección. Cada participante elige **Iniciar sesión** con su cuenta habilitada y entra al equipo con sus permisos. Si la sesión local ya estaba abierta, **Equipo → Conectar mi cuenta** verifica la contraseña y habilita el acceso. El administrador entra en modo local para publicar las cuentas del piloto antes de la primera prueba. Para publicar cambios de rol o habilitación usa el mismo panel.
+
+Para preparar esa modalidad, inicia el servidor con `--administrar-cuentas --acceso-directo` y la base SQLite de la sala. Empaqueta la app con `-PcmqSalaEquipoUrl=<dirección HTTPS de la sala>`. El servidor valida la cuenta en **POST /equipo/sesiones** y emite el vínculo de acceso con su rol publicado. La APK preparada usa la dirección durante la vigencia del servidor y su enlace HTTPS.
+
+### Sala con invitación
 
 En el directorio del proyecto, con Python 3.11 o posterior, inicia una sala de ensayo con un código privado de administración y una invitación común para tres cuentas.
 

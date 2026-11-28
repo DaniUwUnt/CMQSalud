@@ -13,6 +13,14 @@ val catalogoHttps = providers.gradleProperty("cmqCatalogoUrl").orNull?.let { ent
         uri.query == null && uri.fragment == null) { "cmqCatalogoUrl debe ser una URL base HTTPS." }
     uri.toASCIIString().trimEnd('/') + "/"
 }
+val salaEquipoUrl = providers.gradleProperty("cmqSalaEquipoUrl").orNull?.let { entrada ->
+    val uri = URI(entrada.trim())
+    val pruebaLocal = uri.scheme == "http" && uri.host in setOf("127.0.0.1", "10.0.2.2") && uri.port == 8765
+    require((uri.scheme == "https" || pruebaLocal) && uri.host != null && uri.userInfo == null &&
+        uri.query == null && uri.fragment == null) { "La sala de Equipo requiere una URL base HTTPS." }
+    uri.toASCIIString().trimEnd('/') + "/"
+}
+val salaEquipoHttps = salaEquipoUrl?.takeIf { it.startsWith("https://") }.orEmpty()
 
 android {
     namespace = "cl.duoc.cmqsalud"
@@ -22,9 +30,10 @@ android {
         applicationId = "cl.duoc.cmqsalud"
         minSdk = 26
         targetSdk = 35
-        versionCode = 28
-        versionName = "1.9.8-ev3"
+        versionCode = 29
+        versionName = "1.9.9-ev3"
         buildConfigField("String", "CATALOGO_BASE_URL", "\"${catalogoHttps.orEmpty()}\"")
+        buildConfigField("String", "SALA_EQUIPO_URL", "\"${salaEquipoHttps}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -41,6 +50,7 @@ android {
     buildTypes {
         getByName("debug") {
             applicationIdSuffix = ".ea3"
+            buildConfigField("String", "SALA_EQUIPO_URL", "\"${salaEquipoUrl.orEmpty()}\"")
         }
     }
 

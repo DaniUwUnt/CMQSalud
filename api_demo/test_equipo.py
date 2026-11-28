@@ -121,6 +121,31 @@ class EquipoTest(unittest.TestCase):
             self.cuentas.unirse(sesion, {"codigo": codigo})
         self.assertEqual(HTTPStatus.UNAUTHORIZED, anterior.exception.estado)
 
+    def test_acceso_directo_necesita_sala_habilitada_y_cuenta_confirmada(self):
+        rrhh = cuenta_prueba("Personas", "RECURSOS_HUMANOS")
+        personal = cuenta_prueba("Titular")
+        bloqueada = dict(cuenta_prueba("Suspendida"), habilitada=False)
+        self.cuentas.publicar(ADMINISTRACION, {"cuentas": [rrhh, personal, bloqueada]})
+        ingreso = {"correo": rrhh["correo"], "clave": CLAVE, "conectar": True}
+        with self.assertRaises(ErrorEquipo) as requiere_invitacion:
+            self.cuentas.iniciar_sesion(ingreso)
+        self.assertEqual(HTTPStatus.FORBIDDEN, requiere_invitacion.exception.estado)
+
+        directo = CuentasEquipo(self.equipo, ADMINISTRACION.removeprefix("Bearer "), acceso_directo=True)
+        for correo in ("sin-publicar@cmq.test", bloqueada["correo"]):
+            with self.assertRaises(ErrorEquipo) as no_autorizada:
+                directo.iniciar_sesion(dict(ingreso, correo=correo))
+            self.assertEqual(HTTPStatus.UNAUTHORIZED, no_autorizada.exception.estado)
+
+        revisor = directo.iniciar_sesion(ingreso)["vinculo"]
+        titular = directo.iniciar_sesion(dict(ingreso, correo=personal["correo"], rol="ADMINISTRADOR"))["vinculo"]
+        self.assertEqual((rrhh["id"], personal["id"]), (revisor["id"], titular["id"]))
+        grupo = self.equipo.consultar("Bearer " + titular["token"])
+        self.assertEqual({"Personas": "RECURSOS_HUMANOS", "Titular": "FUNCIONARIO"},
+                         {m["nombre"]: m["rol"] for m in grupo["miembros"]})
+        with self.equipo.conexion() as db:
+            self.assertEqual(0, db.execute("SELECT COUNT(*) FROM invitaciones").fetchone()[0])
+
     def test_presencia_vence_y_aviso_de_salida_es_inmediato(self):
         codigo, = self.equipo.invitar(1)
         persona = self.integrar(codigo, "Demo Uno")

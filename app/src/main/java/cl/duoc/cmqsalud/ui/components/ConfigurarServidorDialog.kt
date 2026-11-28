@@ -43,6 +43,9 @@ fun ConfigurarServidorDialog(configuracion: ConfiguracionServidor, cerrar: () ->
                         { Text("Escribe una URL HTTPS válida o elige un modo de prueba.") }
                     } else null
                 )
+                if (ConfiguracionServidor.salaPreparada.isNotBlank()) {
+                    TextButton(onClick = { guardar(ConfiguracionServidor.salaPreparada) }) { Text("Usar sala de esta APK") }
+                }
                 if (BuildConfig.DEBUG) {
                     TextButton(onClick = { guardar(ConfiguracionServidor.USB) }) { Text("Teléfono por USB") }
                     TextButton(onClick = { guardar(ConfiguracionServidor.EMULADOR) }) { Text("Emulador Android") }

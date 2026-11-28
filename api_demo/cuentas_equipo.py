@@ -47,9 +47,10 @@ def leer_cuenta(datos):
 
 
 class CuentasEquipo:
-    def __init__(self, equipo, clave_administracion=None):
+    def __init__(self, equipo, clave_administracion=None, acceso_directo=False):
         self.equipo = equipo
         self.administracion = huella(clave_administracion) if clave_administracion else None
+        self.acceso_directo = acceso_directo
         with equipo.conexion() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS cuentas_equipo (
@@ -122,6 +123,11 @@ class CuentasEquipo:
     def iniciar_sesion(self, datos):
         correo = texto(datos, "correo", 3, 254).lower()
         clave = datos.get("clave")
+        conectar = datos.get("conectar", False)
+        if not isinstance(conectar, bool):
+            raise ErrorEquipo(HTTPStatus.BAD_REQUEST, "Indica cómo quieres entrar a Equipo.")
+        if conectar and not self.acceso_directo:
+            raise ErrorEquipo(HTTPStatus.FORBIDDEN, "Esta sala requiere una invitación.")
         if not isinstance(clave, str) or not clave:
             raise ErrorEquipo(HTTPStatus.BAD_REQUEST, "Ingresa la contraseña de tu cuenta.")
         no_autorizada = ErrorEquipo(HTTPStatus.UNAUTHORIZED,
@@ -141,7 +147,6 @@ class CuentasEquipo:
         digest = pbkdf2_hmac("sha256", clave.encode("utf-8"), cuenta["salt"], 120_000)
         if not compare_digest(digest, cuenta["verificador"]):
             raise no_autorizada
-        token = secrets.token_urlsafe(32)
         with self.equipo.conexion() as db:
             db.execute("BEGIN IMMEDIATE")
             valida = db.execute("""
@@ -149,6 +154,10 @@ class CuentasEquipo:
             """, (cuenta["id"], correo, digest))
             if valida.rowcount != 1:
                 raise no_autorizada
+            if conectar:
+                actual = db.execute("SELECT * FROM cuentas_equipo WHERE id = ?", (cuenta["id"],)).fetchone()
+                return {"vinculo": self.vincular(db, actual, foto_perfil(datos))}
+            token = secrets.token_urlsafe(32)
             db.execute("DELETE FROM sesiones_equipo WHERE vence <= ?", (self.equipo.ahora(),))
             db.execute("INSERT INTO sesiones_equipo(token, cuenta, vence) VALUES (?, ?, ?)",
                        (huella(token), cuenta["id"], self.equipo.ahora() + VIGENCIA_SESION))
@@ -157,7 +166,6 @@ class CuentasEquipo:
     def unirse(self, autorizacion, datos):
         codigo = huella(texto(datos, "codigo", 1, 64))
         foto = foto_perfil(datos)
-        token = secrets.token_urlsafe(32)
         with self.equipo.conexion() as db:
             db.execute("BEGIN IMMEDIATE")
             tipo, _, sesion = autorizacion.partition(" ")
@@ -181,14 +189,20 @@ class CuentasEquipo:
                     raise ErrorEquipo(HTTPStatus.FORBIDDEN, "La invitación ya ocupó todos sus cupos.")
                 db.execute("INSERT INTO usos_invitaciones(codigo, cuenta) VALUES (?, ?)", (codigo, identidad))
                 db.execute("UPDATE invitaciones SET usada = usada + 1 WHERE codigo = ?", (codigo,))
-            db.execute("""
-                INSERT INTO integrantes(id, token, nombre, cargo, rol, foto) VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET token = excluded.token, nombre = excluded.nombre,
-                    cargo = excluded.cargo, rol = excluded.rol, foto = excluded.foto,
-                    presente_hasta = 0, escribe_hasta = 0
-            """, (identidad, huella(token), cuenta["nombre"], cuenta["cargo"], cuenta["rol"], foto))
-            db.execute("""
-                INSERT INTO integrantes_documentales(id, rol, unidad, sensible) VALUES (?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET rol = excluded.rol, unidad = excluded.unidad, sensible = excluded.sensible
-            """, (identidad, cuenta["rol"], cuenta["unidad"], cuenta["sensible"]))
+            return self.vincular(db, cuenta, foto)
+
+    @staticmethod
+    def vincular(db, cuenta, foto):
+        identidad = cuenta["id"]
+        token = secrets.token_urlsafe(32)
+        db.execute("""
+            INSERT INTO integrantes(id, token, nombre, cargo, rol, foto) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET token = excluded.token, nombre = excluded.nombre,
+                cargo = excluded.cargo, rol = excluded.rol, foto = excluded.foto,
+                presente_hasta = 0, escribe_hasta = 0
+        """, (identidad, huella(token), cuenta["nombre"], cuenta["cargo"], cuenta["rol"], foto))
+        db.execute("""
+            INSERT INTO integrantes_documentales(id, rol, unidad, sensible) VALUES (?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET rol = excluded.rol, unidad = excluded.unidad, sensible = excluded.sensible
+        """, (identidad, cuenta["rol"], cuenta["unidad"], cuenta["sensible"]))
         return {"id": identidad, "token": token}

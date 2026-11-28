@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import re
 import secrets
 import time
@@ -19,9 +20,9 @@ CATALOGO = Path(__file__).with_name("tipos-documento.json")
 RUTA = "/tipos-documento"
 
 
-def crear_handler(demora: float, escenario: str, equipo=None, clave_administracion=None):
+def crear_handler(demora: float, escenario: str, equipo=None, clave_administracion=None, acceso_directo=False):
     documentos = DocumentosEnLinea(equipo) if equipo is not None else None
-    cuentas = CuentasEquipo(equipo, clave_administracion) if equipo is not None else None
+    cuentas = CuentasEquipo(equipo, clave_administracion, acceso_directo) if equipo is not None else None
 
     class CatalogoHandler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -82,7 +83,10 @@ def crear_handler(demora: float, escenario: str, equipo=None, clave_administraci
                     case "GET", "/equipo":
                         self.enviar(HTTPStatus.OK, equipo.consultar(autorizacion))
                     case "POST", "/equipo/sesiones":
-                        self.enviar(HTTPStatus.CREATED, cuentas.iniciar_sesion(self.leer_json(65_536)))
+                        resultado = cuentas.iniciar_sesion(self.leer_json(65_536))
+                        if "vinculo" in resultado:
+                            documentos.publicar_cambio()
+                        self.enviar(HTTPStatus.CREATED, resultado)
                     case "PUT", "/equipo/cuentas":
                         cuentas.autorizar_administracion(autorizacion)
                         resultado = cuentas.publicar(autorizacion, self.leer_json(131_072))
@@ -161,6 +165,7 @@ def main():
     parser.add_argument("--invitaciones", type=int, default=0, help="Cantidad de invitaciones de prueba (0 a 10).")
     parser.add_argument("--cupo", type=int, default=0, help="Genera una invitación común para esta cantidad de cuentas.")
     parser.add_argument("--administrar-cuentas", action="store_true", help="Genera un código privado para publicar las cuentas del piloto.")
+    parser.add_argument("--acceso-directo", action="store_true", help="Permite entrar al grupo con una cuenta habilitada en la sala.")
     parser.add_argument("--puerto", type=int, default=8765, help="Puerto local. Usa 0 para elegir uno libre.")
     args = parser.parse_args()
     if not 0 <= args.demora <= 5:
@@ -171,9 +176,12 @@ def main():
         parser.error("Indica un puerto local válido.")
     if not 0 <= args.cupo <= 30:
         parser.error("Indica entre 1 y 30 cuentas por invitación común.")
-    clave = secrets.token_urlsafe(24) if args.administrar_cuentas else None
-    equipo = Equipo(args.equipo_db) if args.invitaciones or args.cupo or clave or args.equipo_db.exists() else None
-    handler = crear_handler(args.demora, args.escenario, equipo, clave)
+    clave = None
+    if args.administrar_cuentas:
+        clave = os.environ.get("CMQ_CODIGO_ADMINISTRACION") or secrets.token_urlsafe(24)
+    habilitar = args.invitaciones or args.cupo or clave or args.acceso_directo or args.equipo_db.exists()
+    equipo = Equipo(args.equipo_db) if habilitar else None
+    handler = crear_handler(args.demora, args.escenario, equipo, clave, args.acceso_directo)
     with ThreadingHTTPServer(("127.0.0.1", args.puerto), handler) as servidor:
         print(f"GET http://127.0.0.1:{servidor.server_port}{RUTA} · escenario {args.escenario}", flush=True)
         if clave:

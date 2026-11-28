@@ -21,16 +21,25 @@ class ConfiguracionServidor(context: Context) {
     companion object {
         const val USB = "http://127.0.0.1:8765/"
         const val EMULADOR = "http://10.0.2.2:8765/"
+        val salaPreparada = normalizarUrlServidor(BuildConfig.SALA_EQUIPO_URL, BuildConfig.DEBUG).orEmpty()
+
+        fun accesoDirecto(url: String) = salaPreparada.isNotBlank() && url == salaPreparada
     }
 
     private val preferencias = context.getSharedPreferences("cmq_servidor_piloto", Context.MODE_PRIVATE)
     private val inicial = BuildConfig.CATALOGO_BASE_URL.ifBlank {
         if (BuildConfig.DEBUG && Build.HARDWARE in setOf("ranchu", "goldfish")) EMULADOR else ""
     }
-    private val _url = MutableStateFlow(
-        preferencias.getString("base", null)?.let { normalizarUrlServidor(it, BuildConfig.DEBUG) } ?: inicial
-    )
+    private val _url = MutableStateFlow(cargarUrl())
     val url = _url.asStateFlow()
+
+    private fun cargarUrl(): String {
+        if (salaPreparada.isNotBlank() && preferencias.getString("sala_preparada", null) != salaPreparada) {
+            preferencias.edit().putString("sala_preparada", salaPreparada).putString("base", salaPreparada).apply()
+            return salaPreparada
+        }
+        return preferencias.getString("base", null)?.let { normalizarUrlServidor(it, BuildConfig.DEBUG) } ?: inicial
+    }
 
     fun guardar(entrada: String): Boolean {
         val validada = normalizarUrlServidor(entrada, BuildConfig.DEBUG) ?: return false
