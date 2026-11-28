@@ -1,13 +1,16 @@
 package cl.duoc.cmqsalud.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -28,7 +31,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SecondaryScrollableTabRow
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -46,8 +48,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cl.duoc.cmqsalud.data.RolDemo
 import cl.duoc.cmqsalud.model.FiltroSeguimiento
@@ -105,15 +105,32 @@ fun SeguimientoScreen(
 
     LaunchedEffect(cuenta) { authViewModel.marcarAvisosVistos() }
 
+    if (elegirFechas) {
+        ElegirFechasSeguimiento(desde, hasta, onCerrar = { elegirFechas = false }) { inicio, fin ->
+            desdeDia = inicio.toEpochDay()
+            hastaDia = fin.toEpochDay()
+            elegirFechas = false
+            volverAlInicioDeLista()
+        }
+        return
+    }
+
     Scaffold(topBar = { AdminPanelHeader("Seguimiento y avisos", "Solicitudes y resultados", onVolver) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             SecondaryScrollableTabRow(selectedTabIndex = seccion.ordinal, edgePadding = 0.dp) {
                 SeccionSeguimiento.entries.forEach { opcion ->
-                    Tab(selected = seccion == opcion, onClick = {
-                        foco.clearFocus()
-                        seccion = opcion
-                        volverAlInicioDeLista()
-                    }, text = { Text(opcion.etiqueta, maxLines = 1) })
+                    Tab(
+                        selected = seccion == opcion,
+                        onClick = {
+                            foco.clearFocus()
+                            seccion = opcion
+                            volverAlInicioDeLista()
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text(opcion.etiqueta, modifier = Modifier.padding(horizontal = 6.dp),
+                            style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
                 }
             }
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -218,14 +235,6 @@ fun SeguimientoScreen(
             }
         }
     }
-    if (elegirFechas) {
-        ElegirFechasSeguimiento(desde, hasta, onCerrar = { elegirFechas = false }) { inicio, fin ->
-            desdeDia = inicio.toEpochDay()
-            hastaDia = fin.toEpochDay()
-            elegirFechas = false
-            volverAlInicioDeLista()
-        }
-    }
 }
 
 @Composable
@@ -254,22 +263,23 @@ private fun ElegirFechasSeguimiento(
         initialSelectedStartDateMillis = desde?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli(),
         initialSelectedEndDateMillis = hasta?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli()
     )
-    Dialog(onDismissRequest = onCerrar, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.safeDrawingPadding()) {
-                Text("Filtrar por fechas", Modifier.padding(start = 24.dp, top = 20.dp),
-                    style = MaterialTheme.typography.titleLarge)
-                DateRangePicker(estado, modifier = Modifier.weight(1f), title = null)
-                Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                    TextButton(onClick = onCerrar) { Text("Cancelar") }
-                    Button(enabled = estado.selectedStartDateMillis != null, onClick = {
-                        estado.selectedStartDateMillis?.let { inicio ->
-                            onAplicar(diaDeCalendario(inicio), diaDeCalendario(estado.selectedEndDateMillis ?: inicio))
-                        }
-                    }) { Text("Aplicar") }
-                }
+    BackHandler(onBack = onCerrar)
+    Scaffold(
+        modifier = Modifier.imePadding(),
+        topBar = { AdminPanelHeader("Filtrar por fechas", "Elige un día o un rango", onCerrar) },
+        bottomBar = {
+            Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
+                TextButton(onClick = onCerrar) { Text("Cancelar") }
+                Button(enabled = estado.selectedStartDateMillis != null, onClick = {
+                    estado.selectedStartDateMillis?.let { inicio ->
+                        onAplicar(diaDeCalendario(inicio), diaDeCalendario(estado.selectedEndDateMillis ?: inicio))
+                    }
+                }) { Text("Aplicar") }
             }
         }
+    ) { padding ->
+        DateRangePicker(estado, modifier = Modifier.fillMaxSize().padding(padding), title = null)
     }
 }
 
