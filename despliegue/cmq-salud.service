@@ -1,0 +1,25 @@
+[Unit]
+Description=Servidor privado de CMQ Salud
+After=network.target
+
+[Service]
+Type=exec
+User=cmq-salud
+Group=cmq-salud
+StateDirectory=cmq-salud
+StateDirectoryMode=0700
+WorkingDirectory=/opt/cmq-salud/actual
+LoadCredential=codigo-administracion:/etc/cmq-salud/codigo-administracion
+ExecStartPre=/usr/bin/test -s /var/lib/cmq-salud/sala.sqlite3
+ExecStart=/usr/bin/python3 -B -u /opt/cmq-salud/actual/api_demo/servidor.py --equipo-db /var/lib/cmq-salud/sala.sqlite3 --acceso-directo --administrar-cuentas --codigo-administracion-archivo %d/codigo-administracion --demora 0
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

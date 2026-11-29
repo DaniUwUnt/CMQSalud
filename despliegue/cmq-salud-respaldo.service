@@ -1,0 +1,15 @@
+[Unit]
+Description=Copia SQLite de CMQ Salud
+
+[Service]
+Type=oneshot
+User=cmq-salud
+Group=cmq-salud
+StateDirectory=cmq-salud
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -B /opt/cmq-salud/actual/despliegue/respaldo.py /var/lib/cmq-salud/sala.sqlite3 --rotacion /var/lib/cmq-salud/respaldos
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true

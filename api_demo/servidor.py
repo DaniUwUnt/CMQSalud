@@ -165,6 +165,8 @@ def main():
     parser.add_argument("--invitaciones", type=int, default=0, help="Cantidad de invitaciones de prueba (0 a 10).")
     parser.add_argument("--cupo", type=int, default=0, help="Genera una invitación común para esta cantidad de cuentas.")
     parser.add_argument("--administrar-cuentas", action="store_true", help="Genera un código privado para publicar las cuentas del piloto.")
+    parser.add_argument("--codigo-administracion-archivo", type=Path,
+                        help="Lee el código privado de un archivo protegido y lo mantiene entre reinicios.")
     parser.add_argument("--acceso-directo", action="store_true", help="Permite entrar al grupo con una cuenta habilitada en la sala.")
     parser.add_argument("--puerto", type=int, default=8765, help="Puerto local. Usa 0 para elegir uno libre.")
     args = parser.parse_args()
@@ -178,13 +180,23 @@ def main():
         parser.error("Indica entre 1 y 30 cuentas por invitación común.")
     clave = None
     if args.administrar_cuentas:
-        clave = os.environ.get("CMQ_CODIGO_ADMINISTRACION") or secrets.token_urlsafe(24)
+        if args.codigo_administracion_archivo is not None:
+            try:
+                clave = args.codigo_administracion_archivo.read_text(encoding="utf-8").strip()
+            except (OSError, UnicodeError):
+                parser.error("No se pudo leer el archivo del código privado de administración.")
+            if not clave or not clave.isascii() or any(c.isspace() for c in clave):
+                parser.error("El archivo debe contener un código privado válido en una sola línea.")
+        else:
+            clave = os.environ.get("CMQ_CODIGO_ADMINISTRACION") or secrets.token_urlsafe(24)
+    elif args.codigo_administracion_archivo is not None:
+        parser.error("Usa --administrar-cuentas para habilitar la publicación de cuentas.")
     habilitar = args.invitaciones or args.cupo or clave or args.acceso_directo or args.equipo_db.exists()
     equipo = Equipo(args.equipo_db) if habilitar else None
     handler = crear_handler(args.demora, args.escenario, equipo, clave, args.acceso_directo)
     with ThreadingHTTPServer(("127.0.0.1", args.puerto), handler) as servidor:
         print(f"GET http://127.0.0.1:{servidor.server_port}{RUTA} · escenario {args.escenario}", flush=True)
-        if clave:
+        if clave and args.codigo_administracion_archivo is None:
             print(f"Código privado de administración {clave}", flush=True)
         if equipo:
             for codigo in equipo.invitar(args.invitaciones):

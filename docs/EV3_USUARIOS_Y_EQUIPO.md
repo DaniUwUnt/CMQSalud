@@ -45,7 +45,7 @@ El acceso rápido requiere biometría fuerte compatible y ya configurada. Androi
 
 La APK preparada para una sala incluye su dirección. Cada participante elige **Iniciar sesión** con su correo y contraseña. Las cuentas habilitadas por el administrador funcionan también en una instalación nueva cuando se usa el servidor actualizado. Desde la pantalla de acceso se puede configurar otra dirección y elegir **Iniciar sesión con Equipo**. Los permisos de los documentos en línea se leen de la cuenta publicada.
 
-El administrador usa **Publicar cuentas en Equipo** cuando incorpora cuentas o cambia sus datos o permisos. El código privado de administración se obtiene de la consola del servidor. Las cuentas, los documentos y la papelera se conservan al reutilizar la base SQLite de la sala.
+El administrador usa **Publicar cuentas en Equipo** cuando incorpora cuentas o cambia sus datos o permisos. En el modo de prueba, el servidor muestra el código privado de administración al iniciarse. La [instalación permanente](../despliegue/README.md) conserva un código privado en el host y lo reutiliza en cada reinicio. Las cuentas, los documentos y la papelera se conservan al reutilizar la base SQLite de la sala.
 
 Para preparar esa modalidad, inicia el servidor con `--administrar-cuentas --acceso-directo` y la base SQLite de la sala. Empaqueta la app con `-PcmqSalaEquipoUrl=<dirección HTTPS de la sala>`. El servidor valida la cuenta en **POST /equipo/sesiones** y emite el vínculo de acceso con su rol publicado. La APK preparada usa la dirección durante la vigencia del servidor y su enlace HTTPS.
 
