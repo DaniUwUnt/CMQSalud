@@ -81,6 +81,37 @@ class DocumentosEnLineaTest(unittest.TestCase):
             self.mesa.cargar(self.titular, self.datos())
         self.mesa.cargar(self.titular, permiso)
 
+    def test_plazo_y_contrato_respetan_titular_y_compatibilidad(self):
+        contrato = self.mesa.cargar(self.carga, dict(self.datos("Contrato"), gestion={"fechaLimite": 20800}))["id"]
+        anexo = self.mesa.cargar(self.carga, dict(self.datos("Anexo laboral"), gestion={"contratoId": contrato}))["id"]
+        otro_token, otro_id = self.unir("FUNCIONARIO", "Otra persona", "Operaciones")
+        with self.assertRaises(ErrorEquipo):
+            self.mesa.cargar(self.carga, dict(self.datos("Anexo laboral"), titularId=otro_id,
+                                             gestion={"contratoId": contrato}))
+        self.assertEqual([], self.mesa.consultar(otro_token)["documentos"])
+        self.assertEqual([], self.mesa.consultar(self.otro)["documentos"])
+        with self.assertRaises(ErrorEquipo):
+            self.mesa.cargar(self.carga, dict(self.datos("Certificado"), gestion={"fechaLimite": 20800}))
+        docs = {f["documento"]["id"]: f["documento"] for f in self.mesa.consultar(self.titular)["documentos"]}
+        self.assertEqual(20800, docs[contrato]["fechaLimite"])
+        self.assertEqual(contrato, docs[anexo]["contratoId"])
+        self.mesa.actuar(self.carga, anexo, dict(accion="corregir", revision=docs[anexo]["fechaModificacion"],
+                                               nombre="Nueva versión del anexo", descripcion="", adjuntos=[]))
+        cambio, = self.mesa.consultar(self.rrhh)["cambios"]
+        self.assertEqual(contrato, cambio["propuesta"]["contratoId"])
+
+    def test_historial_autorizado_no_se_trunca_en_cincuenta(self):
+        for indice in range(53):
+            id_doc = self.mesa.cargar(self.carga, dict(self.datos(), nombre=f"Documento {indice:02d}"))["id"]
+            with self.equipo.conexion() as db:
+                version = self.mesa.leer(db, id_doc)["fechaModificacion"]
+            self.mesa.actuar(self.rrhh, id_doc, dict(accion="revisar", revision=version,
+                                                   estado="Aprobado", motivo=""))
+        movimientos = self.mesa.consultar(self.rrhh)["movimientos"]
+        self.assertEqual(53, len(movimientos))
+        self.assertEqual("Documento 00", movimientos[-1]["nombre"])
+        self.assertEqual([], self.mesa.consultar(self.otro)["movimientos"])
+
     def test_retiro_con_motivo_y_avisos_segun_rol(self):
         segunda_rrhh, _ = self.unir("RECURSOS_HUMANOS", "Turno de personas")
         doc_id = self.mesa.cargar(self.carga, self.datos("Permiso"))["id"]

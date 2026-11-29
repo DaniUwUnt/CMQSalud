@@ -15,6 +15,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import cl.duoc.cmqsalud.data.AlcanceDocumental
 import cl.duoc.cmqsalud.data.AuthRepository
+import cl.duoc.cmqsalud.data.BorradoresDocumento
 import cl.duoc.cmqsalud.data.CMQDatabase
 import cl.duoc.cmqsalud.data.ContratoDemo
 import cl.duoc.cmqsalud.data.DatosOficialesCuenta
@@ -28,6 +29,7 @@ import cl.duoc.cmqsalud.data.urisAdjuntasReferenciadas
 import cl.duoc.cmqsalud.model.AdjuntoDocumento
 import cl.duoc.cmqsalud.model.ContrasenaRegistro
 import cl.duoc.cmqsalud.model.Documento
+import cl.duoc.cmqsalud.model.DocumentoFormUiState
 import cl.duoc.cmqsalud.model.ReglasRevision
 import cl.duoc.cmqsalud.model.contenido
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
@@ -387,6 +389,33 @@ class Hito2InstrumentedTest {
     }
 
     @Test
+    fun restaurarBorradorYReintentarRegistroConservaUnaSolaCopia() = enMemoria { auth, db, archivos ->
+        crearCuentas(auth)
+        ingresar(auth, RRHH)
+        val repo = DocumentoRepository(db, auth, archivos)
+        val titular = auth.titularesDisponibles().single { it.correo == MARTA }
+        val contrato = repo.guardar(documento("Contrato vigente", "Contrato", titular.id).copy(fechaLimite = 20800)).toInt()
+        val adjunto = pdfDemostracion()
+        val borrador = DocumentoFormUiState(nombre = "Anexo con respaldo", tipo = "Anexo laboral",
+            titularId = titular.id, contratoId = contrato,
+            adjuntos = listOf(AdjuntoDocumento(Uri.fromFile(adjunto).toString(), "Anexo.pdf")))
+        val clave = "borrador-de-ensayo"
+        val operacion = UUID.randomUUID().toString()
+        assertTrue(BorradoresDocumento(archivos).guardar(clave, borrador, operacion, enDisco = true))
+        val restaurado = requireNotNull(BorradoresDocumento(archivos).leer(clave))
+        assertEquals(contrato, restaurado.formulario.contratoId)
+        assertEquals(borrador.adjuntos, restaurado.formulario.adjuntos)
+        assertTrue(BorradoresDocumento(archivos).urisAdjuntas().contains(borrador.adjuntos.single().uri))
+        val anexo = documento(restaurado.formulario.nombre, restaurado.formulario.tipo, titular.id)
+            .copy(contratoId = restaurado.formulario.contratoId, adjuntos = restaurado.formulario.adjuntos)
+        val id = repo.guardar(anexo, restaurado.operacion)
+        assertEquals(id, repo.guardar(anexo, restaurado.operacion))
+        assertEquals(contrato, repo.observarPorId(id.toInt()).first()?.contratoId)
+        assertEquals(2, repo.observarTodos().first().size)
+        assertEquals(20800L, repo.observarPorId(contrato).first()?.fechaLimite)
+    }
+
+    @Test
     fun contactoYEdicionAdministrativaMantienenElTitularDelDocumento() = enMemoria { auth, db, archivos ->
         crearCuentas(auth)
         val repo = DocumentoRepository(db, auth, archivos)
@@ -460,7 +489,7 @@ class Hito2InstrumentedTest {
             FrameworkSQLiteOpenHelperFactory().create(configuracion).use { it.writableDatabase }
             val db = Room.databaseBuilder(context, CMQDatabase::class.java, nombre)
                 .addMigrations(CMQDatabase.MIGRATION_5_6, CMQDatabase.MIGRATION_6_7, CMQDatabase.MIGRATION_7_8,
-                    CMQDatabase.MIGRATION_8_9, CMQDatabase.MIGRATION_9_10).build()
+                    CMQDatabase.MIGRATION_8_9, CMQDatabase.MIGRATION_9_10, CMQDatabase.MIGRATION_10_11).build()
             try {
                     runBlocking {
                         val contrato = requireNotNull(db.documentoDao().buscarPorId(1))

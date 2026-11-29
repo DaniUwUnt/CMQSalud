@@ -92,8 +92,12 @@ class MainActivity : FragmentActivity() {
         val cuenta = intent.getStringExtra(AvisosAndroid.EXTRA_CUENTA) ?: return
         val destino = DestinoAviso.entries.firstOrNull { it.name == intent.getStringExtra(AvisosAndroid.EXTRA_DESTINO) }
             ?: return
-        aperturaAvisos.value = AperturaAviso(cuenta, destino)
+        val documento = intent.getIntExtra(AvisosAndroid.EXTRA_DOCUMENTO, 0).takeIf { it > 0 }
+        val miembro = intent.getStringExtra(AvisosAndroid.EXTRA_MIEMBRO)
+        aperturaAvisos.value = AperturaAviso(cuenta, destino, documento, miembro)
         intent.removeExtra(AvisosAndroid.EXTRA_CUENTA)
         intent.removeExtra(AvisosAndroid.EXTRA_DESTINO)
+        intent.removeExtra(AvisosAndroid.EXTRA_DOCUMENTO)
+        intent.removeExtra(AvisosAndroid.EXTRA_MIEMBRO)
     }
 }

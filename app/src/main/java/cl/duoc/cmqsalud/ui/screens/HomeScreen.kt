@@ -71,6 +71,7 @@ fun HomeScreen(
     onAbrirAuditoriaDocumental: (() -> Unit)? = null,
     onAbrirDocumentos: () -> Unit,
     onAbrirSolicitudes: () -> Unit,
+    onAbrirPlazos: (() -> Unit)? = null,
     avisosNuevos: Int = 0,
     onAbrirPapelera: (() -> Unit)? = null,
     onVerDetalle: (Int) -> Unit
@@ -130,6 +131,9 @@ fun HomeScreen(
                 Column(Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(onClick = onAbrirSolicitudes, modifier = Modifier.fillMaxWidth()) {
                         Text(if (avisosNuevos > 0) "Seguimiento y avisos ($avisosNuevos)" else "Seguimiento y avisos")
+                    }
+                    onAbrirPlazos?.let {
+                        TextButton(onClick = it, modifier = Modifier.fillMaxWidth()) { Text("Plazos de documentos") }
                     }
                     onAbrirPapelera?.let {
                         TextButton(onClick = it, modifier = Modifier.fillMaxWidth()) { Text("Papelera documental") }

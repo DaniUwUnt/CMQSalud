@@ -4,8 +4,9 @@ import androidx.room.Entity
 import androidx.room.ColumnInfo
 import androidx.room.PrimaryKey
 import androidx.room.Ignore
+import androidx.room.Index
 
-@Entity(tableName = "documentos")
+@Entity(tableName = "documentos", indices = [Index(value = ["creadoPorId", "operacionRegistro"], unique = true)])
 data class Documento(
     @PrimaryKey(autoGenerate = true)
     val id: Int = 0,
@@ -28,9 +29,13 @@ data class Documento(
     val titularId: String? = null,
     val creadoPorId: String? = null,
     @ColumnInfo(defaultValue = "'[]'")
-    val adjuntos: List<AdjuntoDocumento> = emptyList()
+    val adjuntos: List<AdjuntoDocumento> = emptyList(),
+    val fechaLimite: Long? = null,
+    val contratoId: Int? = null,
+    val operacionRegistro: String? = null
 ) {
     @Ignore var soloEstado: Boolean = false
 
     fun archivos() = adjuntosCompatibles(adjuntos, adjuntoUri, adjuntoNombre)
+    fun gestion() = GestionDocumento(fechaLimite, contratoId)
 }

@@ -25,7 +25,7 @@ interface FuenteDocumental {
     fun puedeSolicitar(documento: Documento): Boolean
     fun puedeRevisar(documento: Documento): Boolean
     fun puedeRetirar(documento: Documento): Boolean
-    suspend fun guardar(documento: Documento): Long
+    suspend fun guardar(documento: Documento, operacion: String? = null): Long
     suspend fun actualizar(documento: Documento, reenvioDe: Long? = null): Boolean
     suspend fun revisar(id: Int, cambioId: Long?, nuevoEstado: String, observacion: String): Boolean
     suspend fun rectificarDecision(id: Int, estadoVisto: String, fechaModificacionVista: Long, observacion: String): Boolean

@@ -47,6 +47,9 @@ interface DocumentoDao {
     @Query("SELECT * FROM documentos WHERE id = :id LIMIT 1")
     suspend fun buscarPorId(id: Int): Documento?
 
+    @Query("SELECT id FROM documentos WHERE creadoPorId = :autor AND operacionRegistro = :operacion LIMIT 1")
+    suspend fun buscarRegistroRepetido(autor: String, operacion: String): Int?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertar(documento: Documento): Long
 

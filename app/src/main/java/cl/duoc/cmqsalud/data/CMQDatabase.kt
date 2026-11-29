@@ -14,7 +14,7 @@ import cl.duoc.cmqsalud.model.MensajeEquipo
 
 @Database(
     entities = [Documento::class, EventoAuditoriaDocumento::class, CambioDocumento::class, MensajeEquipo::class],
-    version = 10,
+    version = 11,
     exportSchema = false
 )
 @TypeConverters(ConversorAdjuntos::class)
@@ -147,11 +147,24 @@ abstract class CMQDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE documentos ADD COLUMN fechaLimite INTEGER")
+                db.execSQL("ALTER TABLE documentos ADD COLUMN contratoId INTEGER")
+                db.execSQL("ALTER TABLE documentos ADD COLUMN operacionRegistro TEXT")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_documentos_creadoPorId_operacionRegistro ON documentos (creadoPorId, operacionRegistro)")
+                for (prefijo in listOf("anterior", "propuesta")) {
+                    db.execSQL("ALTER TABLE cambios_documento ADD COLUMN ${prefijo}_fechaLimite INTEGER")
+                    db.execSQL("ALTER TABLE cambios_documento ADD COLUMN ${prefijo}_contratoId INTEGER")
+                }
+            }
+        }
+
         fun getInstance(context: Context): CMQDatabase = INSTANCE ?: synchronized(this) {
             INSTANCE ?: Room.databaseBuilder(
                 context.applicationContext, CMQDatabase::class.java, "cmq_salud.db"
             ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6,
-                MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+                MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11)
                 .build().also { INSTANCE = it }
         }
     }

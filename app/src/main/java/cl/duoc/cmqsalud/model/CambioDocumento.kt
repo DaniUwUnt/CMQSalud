@@ -12,12 +12,15 @@ data class ContenidoDocumento(
     val adjuntoUri: String? = null,
     val adjuntoNombre: String? = null,
     @ColumnInfo(defaultValue = "'[]'")
-    val adjuntos: List<AdjuntoDocumento> = emptyList()
+    val adjuntos: List<AdjuntoDocumento> = emptyList(),
+    val fechaLimite: Long? = null,
+    val contratoId: Int? = null
 ) {
     fun archivos() = adjuntosCompatibles(adjuntos, adjuntoUri, adjuntoNombre)
 }
 
-fun Documento.contenido() = ContenidoDocumento(nombre, descripcion, adjuntos = archivos())
+fun Documento.contenido() = ContenidoDocumento(nombre, descripcion, adjuntos = archivos(),
+    fechaLimite = fechaLimite, contratoId = contratoId)
 
 @Entity(tableName = "cambios_documento", indices = [Index("documentoId")])
 data class CambioDocumento(

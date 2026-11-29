@@ -40,6 +40,7 @@ import cl.duoc.cmqsalud.model.ReglasRevision
 import cl.duoc.cmqsalud.model.CambioDocumento
 import cl.duoc.cmqsalud.model.AdjuntoDocumento
 import cl.duoc.cmqsalud.model.Documento
+import cl.duoc.cmqsalud.model.GestionDocumento
 import cl.duoc.cmqsalud.ui.components.AppHeader
 import cl.duoc.cmqsalud.ui.components.MiniaturaAdjunto
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
@@ -56,6 +57,7 @@ fun DetalleDocumentoScreen(
     viewModel: DocumentoViewModel,
     onVolver: () -> Unit,
     onEditar: (Long?) -> Unit,
+    onDocumentoVinculado: (Int) -> Unit,
     usuarioId: String
 ) {
     val documento by remember(id) { viewModel.documentoPorId(id) }
@@ -64,6 +66,7 @@ fun DetalleDocumentoScreen(
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val cambios by remember(id) { viewModel.cambiosPorDocumento(id) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
+    val documentosDisponibles by viewModel.documentos.collectAsStateWithLifecycle(initialValue = emptyList())
     val pendiente = cambios.firstOrNull { it.estado == ReglasRevision.PENDIENTE }
     var versionesExpandidas by remember(id) { mutableStateOf(false) }
     var historialExpandido by remember { mutableStateOf(false) }
@@ -143,9 +146,38 @@ fun DetalleDocumentoScreen(
                             }
                             Text("Fecha de creación: ${formatearFecha(actual.fechaCarga)}")
                             Text("Última modificación: ${formatearFecha(actual.fechaModificacion)}")
+                            actual.fechaLimite?.let { dia ->
+                                val titulo = GestionDocumento.tituloPlazo(actual.tipo) ?: "Plazo"
+                                Text("$titulo · ${GestionDocumento.mostrarFecha(dia)}")
+                            }
                             if (actual.archivos().isEmpty()) Text("Sin adjuntos")
                         }
                     }
+                }
+                if (!actual.soloEstado && actual.tipo == GestionDocumento.CONTRATO) {
+                    val anexos = documentosDisponibles.filter {
+                        it.tipo == GestionDocumento.ANEXO && it.contratoId == actual.id &&
+                            it.titularId == actual.titularId && !it.soloEstado
+                    }
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Anexos vinculados", style = MaterialTheme.typography.titleMedium)
+                            if (anexos.isEmpty()) Text("Este contrato no tiene anexos disponibles.")
+                            anexos.forEach { anexo ->
+                                TextButton(onClick = { onDocumentoVinculado(anexo.id) }) {
+                                    Text("${anexo.nombre} · ${anexo.estado}")
+                                }
+                            }
+                        }
+                    }
+                } else if (!actual.soloEstado && actual.tipo == GestionDocumento.ANEXO && actual.contratoId != null) {
+                    val contrato = documentosDisponibles.firstOrNull {
+                        it.id == actual.contratoId && it.tipo == GestionDocumento.CONTRATO &&
+                            it.titularId == actual.titularId && !it.soloEstado
+                    }
+                    if (contrato != null) OutlinedButton(onClick = { onDocumentoVinculado(contrato.id) },
+                        modifier = Modifier.fillMaxWidth()) { Text("Ver contrato · ${contrato.nombre}") }
+                    else Text("El contrato vinculado no está disponible.")
                 }
                 val archivos = actual.archivos()
                 if (!actual.soloEstado && archivos.isNotEmpty()) {
@@ -402,6 +434,14 @@ private fun TarjetaVersion(cambio: CambioDocumento, esPendiente: Boolean, onAbri
             Text(cambio.propuesta.nombre, style = MaterialTheme.typography.bodyLarge)
             if (cambio.propuesta.descripcion.isNotBlank()) Text(cambio.propuesta.descripcion)
             Text("Campos: ${cambio.campos}", style = MaterialTheme.typography.bodySmall)
+            if (cambio.anterior.fechaLimite != cambio.propuesta.fechaLimite) {
+                val fecha = cambio.propuesta.fechaLimite?.let(GestionDocumento::mostrarFecha) ?: "Sin fecha"
+                Text("Fecha propuesta · $fecha", style = MaterialTheme.typography.bodySmall)
+            }
+            if (cambio.anterior.contratoId != cambio.propuesta.contratoId) {
+                val vinculo = cambio.propuesta.contratoId?.let { "Contrato #$it" } ?: "Sin vínculo"
+                Text("Vínculo propuesto · $vinculo", style = MaterialTheme.typography.bodySmall)
+            }
             if (!esPendiente) Text("Versión anterior: ${cambio.anterior.nombre}", style = MaterialTheme.typography.bodySmall)
             Text("${cambio.solicitanteNombre} · ${formatearFecha(cambio.fechaSolicitud)}",
                 style = MaterialTheme.typography.bodySmall)

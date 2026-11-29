@@ -149,7 +149,7 @@ fun CMQSaludApp(
                             val conOrigen = if (fuente == null) documentos else documentos.map {
                                 it.copy(clave = "$miembro/${it.clave}")
                             }
-                            avisos.observarDocumentos(usuario.id, conOrigen, vistos)
+                            avisos.observarDocumentos(usuario.id, conOrigen, vistos, miembro.takeIf { fuente != null })
                         }
                     }
                 }
@@ -180,6 +180,7 @@ fun CMQSaludApp(
                 usuario = usuario,
                 cuentaDocumental = cuentaDocumental,
                 enLinea = fuente != null,
+                miembroDocumental = miembro.takeIf { fuente != null },
                 estadoDocumentos = documentos.estado,
                 authViewModel = authViewModel,
                 catalogoFactory = servicios.first,

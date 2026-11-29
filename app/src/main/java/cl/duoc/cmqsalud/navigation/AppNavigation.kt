@@ -26,6 +26,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import cl.duoc.cmqsalud.data.BorradoresDocumento
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -72,6 +77,7 @@ object Routes {
     const val EQUIPO = "equipo"
     const val CREAR_CUENTA = "crear_cuenta"
     const val SEGUIMIENTO = "seguimiento"
+    const val PLAZOS = "plazos"
     const val PAPELERA = "papelera"
 
     fun detalle(id: Int) = "detalle/$id"
@@ -86,6 +92,7 @@ fun AppNavigation(
     usuario: UsuarioDemo,
     cuentaDocumental: UsuarioDemo?,
     enLinea: Boolean,
+    miembroDocumental: String?,
     estadoDocumentos: String?,
     authViewModel: AuthViewModel,
     catalogoFactory: CatalogoViewModelFactory,
@@ -109,6 +116,10 @@ fun AppNavigation(
     val solicitudAviso by aperturaAvisos.collectAsStateWithLifecycle()
     val rutaActual = entrada?.destination?.route
     val rolDocumental = cuentaDocumental?.rol
+    val puedeVerPlazos = rolDocumental in setOf(RolDemo.JEFATURA, RolDemo.RECURSOS_HUMANOS)
+    val contexto = LocalContext.current.applicationContext
+    val borradores = remember(contexto) { BorradoresDocumento(contexto) }
+    val claveBorrador = "${usuario.id}/${miembroDocumental ?: "local"}"
     val idDocumental = cuentaDocumental?.id.orEmpty()
     val puedeVerDocumentos = rolDocumental != RolDemo.ADMINISTRADOR
     val cargaPermitida = cuentaDocumental?.let { AlcanceDocumental.tiposDeCarga(it).isNotEmpty() } == true
@@ -117,7 +128,6 @@ fun AppNavigation(
     val redactandoEnEquipo = rutaActual == Routes.EQUIPO && WindowInsets.isImeVisible
 
     fun irPestana(destino: String) {
-        if (destino == Routes.REGISTRO && rutaActual != Routes.REGISTRO) viewModel.prepararNuevoRegistro()
         navController.navigate(destino) {
             popUpTo(Routes.HOME) { saveState = true }
             launchSingleTop = true
@@ -125,7 +135,7 @@ fun AppNavigation(
         }
     }
 
-    LaunchedEffect(solicitudAviso, rutaActual) {
+    LaunchedEffect(solicitudAviso, rutaActual, miembroDocumental) {
         val apertura = solicitudAviso ?: return@LaunchedEffect
         if (rutaActual == null) return@LaunchedEffect
         if (apertura.cuenta == usuario.id) {
@@ -134,8 +144,11 @@ fun AppNavigation(
                     equipoActual.abrirChat()
                     if (rutaActual != Routes.EQUIPO) irPestana(Routes.EQUIPO)
                 }
-                DestinoAviso.SEGUIMIENTO -> if (rutaActual != Routes.SEGUIMIENTO) {
-                    navController.navigate(Routes.SEGUIMIENTO) { launchSingleTop = true }
+                DestinoAviso.SEGUIMIENTO -> {
+                    val documento = apertura.documentoId?.takeIf { apertura.miembro == miembroDocumental }
+                        ?.let { id -> withTimeoutOrNull(1800) { viewModel.documentoPorId(id).filterNotNull().first() } }
+                    val destino = documento?.let { Routes.detalle(it.id) } ?: Routes.SEGUIMIENTO
+                    if (rutaActual != destino) navController.navigate(destino) { launchSingleTop = true }
                 }
             }
         }
@@ -208,6 +221,7 @@ fun AppNavigation(
                     rol = rolDocumental ?: usuario.rol,
                     onAbrirDocumentos = { irPestana(Routes.DOCUMENTOS) },
                     onAbrirSolicitudes = { navController.navigate(Routes.SEGUIMIENTO) },
+                    onAbrirPlazos = if (puedeVerPlazos) ({ navController.navigate(Routes.PLAZOS) }) else null,
                     avisosNuevos = nuevos,
                     onAbrirPapelera = if (rolDocumental == RolDemo.RECURSOS_HUMANOS) {
                         { navController.navigate(Routes.PAPELERA) }
@@ -242,17 +256,25 @@ fun AppNavigation(
             composable(Routes.EQUIPO) {
                 EquipoScreen(equipoActual, onConfigurarServidor = configurar)
             }
-            composable(Routes.SEGUIMIENTO) {
-                SeguimientoScreen(usuario.id, rolDocumental ?: usuario.rol, authViewModel, viewModel,
-                    onDocumento = { navController.navigate(Routes.detalle(it)) },
-                    onVolver = { navController.popBackStack() })
+            listOf(Routes.SEGUIMIENTO, Routes.PLAZOS).forEach { ruta ->
+                composable(ruta) {
+                    SeguimientoScreen(usuario.id, rolDocumental ?: usuario.rol, authViewModel, viewModel,
+                        onDocumento = { navController.navigate(Routes.detalle(it)) },
+                        onVolver = { navController.popBackStack() },
+                        iniciarEnPlazos = ruta == Routes.PLAZOS)
+                }
             }
             if (rolDocumental == RolDemo.RECURSOS_HUMANOS) composable(Routes.PAPELERA) {
                 AuditoriaScreen(viewModel, onVolver = { navController.popBackStack() }, mostrarPapelera = true)
             }
             if (cargaPermitida) composable(Routes.REGISTRO) {
                 val catalogo: CatalogoViewModel = viewModel(key = "catalogo-$servidorActual", factory = fabricaCatalogo)
-                RegistroDocumentoScreen(
+                var listo by remember(viewModel, claveBorrador) { mutableStateOf(false) }
+                LaunchedEffect(viewModel, claveBorrador) {
+                    viewModel.prepararNuevoRegistro(borradores, claveBorrador)
+                    listo = true
+                }
+                if (listo) RegistroDocumentoScreen(
                     viewModel = viewModel,
                     catalogoViewModel = catalogo,
                     onVolver = { irPestana(Routes.DOCUMENTOS) }
@@ -284,6 +306,7 @@ fun AppNavigation(
                     viewModel = viewModel,
                     onVolver = { navController.popBackStack() },
                     onEditar = { reenvio -> navController.navigate(Routes.editar(id, reenvio)) },
+                    onDocumentoVinculado = { ligado -> navController.navigate(Routes.detalle(ligado)) },
                     usuarioId = idDocumental
                 )
             }

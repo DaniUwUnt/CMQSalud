@@ -43,7 +43,7 @@ object LimpiezaPapelera {
         }
         // La purga conserva los archivos referenciados por documentos y versiones.
         db.withTransaction {
-            val referenciados = dao.urisAdjuntasReferenciadas()
+            val referenciados = dao.urisAdjuntasReferenciadas() + BorradoresDocumento(context).urisAdjuntas()
             withContext(Dispatchers.IO) {
                 archivosCandidatos.second.filterNot { it in referenciados }.forEach {
                     AdjuntoUtils.borrarFotoInterna(context, it)

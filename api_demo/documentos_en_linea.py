@@ -1,6 +1,7 @@
 """Registro documental del piloto. Los permisos y las transiciones se validan en el servidor."""
 from base64 import b64decode
 from binascii import Error as ErrorBase64
+from datetime import date
 from hashlib import sha256
 from http import HTTPStatus
 import json
@@ -22,6 +23,8 @@ RECHAZADO = "Rechazado"
 RETENCION_MS = 20 * 24 * 60 * 60 * 1000
 MOVIMIENTOS_PAPELERA = {"ELIMINACIÓN", "RESTAURACIÓN", "PURGA MANUAL", "PURGA AUTOMÁTICA"}
 MOVIMIENTOS_REVISION = {"REVISIÓN", "RECTIFICACIÓN"}
+EPOCA = date(1970, 1, 1)
+DIAS_FECHA = range((date(1900, 1, 1) - EPOCA).days, (date(2100, 12, 31) - EPOCA).days + 1)
 
 
 def entero(valor, etiqueta):
@@ -184,6 +187,7 @@ class DocumentosEnLinea:
                                 (titular["id"], actor["id"], operacion, tipo))
             doc_id = cursor.lastrowid
             contenido = self.contenido(db, doc_id, datos, permite_previos=False)
+            contenido.update(self.gestion(db, actor, titular["id"], tipo, datos))
             documento = dict(contenido, id=doc_id, tipo=tipo, titularId=titular["id"], funcionario=titular["nombre"],
                              creadoPorId=actor["id"], estado=PENDIENTE, fechaCarga=fecha, fechaModificacion=fecha,
                              deletedAt=None, observacionRevision="", revisadoPor=None, fechaRevision=None)
@@ -224,6 +228,32 @@ class DocumentosEnLinea:
             asegurar(total <= MAX_BYTES, "Los adjuntos superan 8 MB en total.", HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
             adjuntos.append({"nombre": nombre_archivo, "uri": f"cmq-doc://{doc_id}/{id_archivo}"})
         return {"nombre": nombre, "descripcion": descripcion, "adjuntos": adjuntos}
+
+    def gestion(self, db, actor, titular_id, tipo, datos, vigente=None):
+        anterior = {k: (vigente or {}).get(k) for k in ("fechaLimite", "contratoId")}
+        if "gestion" not in datos:
+            return anterior
+        valores = datos["gestion"]
+        asegurar(isinstance(valores, dict), "Revisa los datos del plazo y contrato.", HTTPStatus.BAD_REQUEST)
+        plazo = valores.get("fechaLimite")
+        contrato_id = valores.get("contratoId")
+        asegurar(plazo is None or (tipo in {PERMISO, "Contrato"} and type(plazo) is int and plazo in DIAS_FECHA),
+                 "Revisa la fecha del documento.", HTTPStatus.BAD_REQUEST)
+        asegurar(contrato_id is None or (tipo == "Anexo laboral" and type(contrato_id) is int and 0 < contrato_id < 2**31),
+                 "Selecciona un contrato válido para el anexo laboral.",
+                 HTTPStatus.BAD_REQUEST)
+        if contrato_id is not None and contrato_id != anterior["contratoId"]:
+            self.validar_contrato(db, actor, titular_id, contrato_id)
+        return {"fechaLimite": plazo, "contratoId": contrato_id}
+
+    def validar_contrato(self, db, actor, titular_id, contrato_id):
+        identidad = entero(contrato_id, "el contrato vinculado")
+        fila = db.execute("SELECT datos FROM documentos_en_linea WHERE id = ?", (identidad,)).fetchone()
+        contrato = json.loads(fila["datos"]) if fila else None
+        asegurar(contrato and contrato["tipo"] == "Contrato" and contrato["deletedAt"] is None and
+                 contrato["titularId"] == titular_id and
+                 acceso(actor, contrato, self.persona(db, titular_id)) == "completo",
+                 "Selecciona un contrato disponible del mismo funcionario.", HTTPStatus.BAD_REQUEST)
 
     @staticmethod
     def leer(db, doc_id):
@@ -293,10 +323,12 @@ class DocumentosEnLinea:
         if reenvio is not None:
             asegurar(any(c["id"] == reenvio and c["solicitanteId"] == actor["id"] and c["estado"] == RECHAZADO
                           for c in cambios), "La solicitud no se puede reenviar.")
-        anterior = {k: doc[k] for k in ("nombre", "descripcion", "adjuntos")}
+        anteriores = (("nombre", "nombre"), ("descripcion", "descripción"), ("adjuntos", "adjuntos"),
+                      ("fechaLimite", "fecha límite"), ("contratoId", "contrato vinculado"))
+        anterior = {k: doc.get(k) for k, _ in anteriores}
         propuesta = self.contenido(db, doc["id"], datos, permite_previos=True)
-        campos = [campo for clave, campo in (("nombre", "nombre"), ("descripcion", "descripción"), ("adjuntos", "adjuntos"))
-                  if propuesta[clave] != anterior[clave]]
+        propuesta.update(self.gestion(db, actor, doc["titularId"], doc["tipo"], datos, doc))
+        campos = [campo for clave, campo in anteriores if propuesta[clave] != anterior[clave]]
         asegurar(campos, "Ingresa un cambio para enviar a revisión.", HTTPStatus.BAD_REQUEST)
         cambio = dict(documentoId=doc["id"], titularPropuestoId=doc["titularId"], titularPropuestoNombre=doc["funcionario"],
                       solicitanteId=actor["id"], solicitanteNombre=actor["nombre"], solicitanteCorreo="",
@@ -322,6 +354,9 @@ class DocumentosEnLinea:
             pendiente.update(estado=nuevo, revisorNombre=actor["nombre"], revisorCorreo="", fechaRevision=fecha, motivo=motivo)
             db.execute("UPDATE correcciones_en_linea SET datos = ? WHERE id = ?", (json.dumps(pendiente), pendiente["id"]))
             if nuevo == APROBADO:
+                contrato = pendiente["propuesta"].get("contratoId")
+                if contrato is not None and contrato != doc.get("contratoId"):
+                    self.validar_contrato(db, actor, doc["titularId"], contrato)
                 doc.update(pendiente["propuesta"])
         if pendiente is None or nuevo == APROBADO:
             doc.update(estado=nuevo, revisadoPor=actor["nombre"], observacionRevision=motivo, fechaRevision=fecha)
@@ -434,7 +469,7 @@ class DocumentosEnLinea:
                     descripcion="Evento documental registrado" if admin else fila["descripcion"],
                     motivoRetiro=fila["motivo_retiro"] if rrhh else None
                 ))
-            if (admin or not fila["contexto"] or len(resultado["movimientos"]) >= 50 or
+            if (admin or not fila["contexto"] or
                     fila["accion"] not in MOVIMIENTOS_PAPELERA | MOVIMIENTOS_REVISION):
                 continue
             documento = json.loads(fila["contexto"])

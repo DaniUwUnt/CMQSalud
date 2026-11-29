@@ -121,7 +121,7 @@ class DocumentoRepository(
             )) return@mapNotNull null
             MovimientoDocumental(evento.id, evento.documentoId, evento.documentoNombre, tipo,
                 evento.accion, evento.fecha, evento.documentoId in activos)
-        }.take(50).toList()
+        }.toList()
     }
 
     override fun observarAuditoriaGlobal() = combine(dao.observarAuditoriaGlobal(), auth.cambios) { eventos, _ ->
@@ -172,6 +172,17 @@ class DocumentoRepository(
         }
     }
 
+    private suspend fun validarContrato(
+        actor: UsuarioDemo, contratoId: Int?, titularId: String?, contratoAnterior: Int? = null
+    ) {
+        if (contratoId == null || contratoId == contratoAnterior) return
+        val contrato = dao.buscarPorId(contratoId)
+        check(contrato != null && contrato.tipo == cl.duoc.cmqsalud.model.GestionDocumento.CONTRATO &&
+            contrato.deletedAt == null && contrato.titularId == titularId && acceso(actor, contrato) == Acceso.COMPLETO) {
+            "Selecciona un contrato disponible del mismo funcionario."
+        }
+    }
+
     private suspend fun conservarAdjuntos(
         adjuntos: List<AdjuntoDocumento>, copias: MutableMap<String, String>, previos: Set<String> = emptySet()
     ) = withContext(Dispatchers.IO) {
@@ -207,18 +218,24 @@ class DocumentoRepository(
         }
     }
 
-    override suspend fun guardar(documento: Documento): Long = guardarConArchivos { copias ->
+    override suspend fun guardar(documento: Documento, operacion: String?): Long = guardarConArchivos { copias ->
         val responsable = actor()
+        if (operacion != null) {
+            dao.buscarRegistroRepetido(responsable.id, operacion)?.let { return@guardarConArchivos it.toLong() }
+        }
         validarContenido(documento)
         require(documento.tipo in AlcanceDocumental.tiposDeCarga(responsable)) { "Tu perfil no puede cargar ese tipo documental." }
         val titular = titularAutorizado(responsable, documento.titularId)
+        documento.gestion().validar(documento.tipo)
+        validarContrato(responsable, documento.contratoId, titular.id)
         val adjuntos = conservarAdjuntos(documento.archivos(), copias)
         check(actor() == responsable) { "La sesión cambió." }
         val nuevo = documento.copy(
             id = 0, funcionario = titular.nombre, titularId = titular.id, creadoPorId = responsable.id,
             adjuntoUri = null, adjuntoNombre = null, adjuntos = adjuntos,
             estado = ReglasRevision.PENDIENTE, fechaModificacion = documento.fechaCarga,
-            deletedAt = null, observacionRevision = "", revisadoPor = null, fechaRevision = null
+            deletedAt = null, observacionRevision = "", revisadoPor = null, fechaRevision = null,
+            operacionRegistro = operacion
         )
         val id = dao.insertar(nuevo).toInt()
         evento(nuevo.copy(id = id), responsable, "CREACIÓN", "Documento enviado a revisión")
@@ -242,12 +259,16 @@ class DocumentoRepository(
             check(responsable.rol == RolDemo.RECURSOS_HUMANOS)
             titularAutorizado(responsable, documento.titularId)
         } else titular(anterior) ?: error("No se encuentra el titular del documento.")
+        documento.gestion().validar(anterior.tipo)
+        validarContrato(responsable, documento.contratoId, titularPropuesto.id, anterior.contratoId)
         // El tipo oficial conserva su clasificación de acceso durante la corrección.
         val campos = buildList {
             if (anterior.nombre != documento.nombre) add("nombre")
             if (anterior.descripcion != documento.descripcion) add("descripción")
             if (anterior.archivos() != documento.archivos()) add("adjuntos")
             if (anterior.titularId != titularPropuesto.id) add("titular")
+            if (anterior.fechaLimite != documento.fechaLimite) add("fecha límite")
+            if (anterior.contratoId != documento.contratoId) add("contrato vinculado")
         }
         check(campos.isNotEmpty()) { "Ingresa un cambio para enviar a revisión." }
         val previos = anterior.archivos().mapTo(mutableSetOf(), AdjuntoDocumento::uri)
@@ -292,13 +313,16 @@ class DocumentoRepository(
             var vigente = anterior
             if (aplicar) {
                 val contenido = cambio?.propuesta ?: anterior.contenido()
+                validarContrato(responsable, contenido.contratoId, cambio?.titularPropuestoId ?: anterior.titularId,
+                    anterior.contratoId)
                 vigente = anterior.copy(
                     nombre = contenido.nombre, descripcion = contenido.descripcion, adjuntoUri = null,
                     adjuntoNombre = null, adjuntos = contenido.archivos(), estado = nuevoEstado,
                     titularId = cambio?.titularPropuestoId ?: anterior.titularId,
                     funcionario = cambio?.titularPropuestoNombre ?: anterior.funcionario,
                     observacionRevision = motivo, revisadoPor = responsable.nombre,
-                    fechaRevision = fecha, fechaModificacion = fecha
+                    fechaRevision = fecha, fechaModificacion = fecha,
+                    fechaLimite = contenido.fechaLimite, contratoId = contenido.contratoId
                 )
                 check(dao.actualizar(vigente) == 1)
             }
@@ -372,7 +396,7 @@ class DocumentoRepository(
             documento
         } ?: return false
         if (anterior.archivos().isNotEmpty()) database.withTransaction {
-            val referenciados = dao.urisAdjuntasReferenciadas()
+            val referenciados = dao.urisAdjuntasReferenciadas() + BorradoresDocumento(context).urisAdjuntas()
             withContext(Dispatchers.IO) {
                 anterior.archivos().filterNot { it.uri in referenciados }.forEach {
                     AdjuntoUtils.borrarFotoInterna(context, it.uri)

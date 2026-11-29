@@ -5,6 +5,7 @@ import cl.duoc.cmqsalud.model.CambioDocumento
 import cl.duoc.cmqsalud.model.Documento
 import cl.duoc.cmqsalud.model.EventoAuditoriaDocumento
 import cl.duoc.cmqsalud.model.MovimientoDocumental
+import cl.duoc.cmqsalud.model.GestionDocumento
 import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
@@ -31,13 +32,15 @@ data class AdjuntoCargaEnLinea(val nombre: String? = null, val datos: String? = 
 
 data class RegistroEnLinea(
     val operacion: String, val titularId: String?, val tipo: String,
-    val nombre: String, val descripcion: String, val adjuntos: List<AdjuntoCargaEnLinea>
+    val nombre: String, val descripcion: String, val adjuntos: List<AdjuntoCargaEnLinea>,
+    val gestion: GestionDocumento? = null
 )
 
 data class AccionEnLinea(
     val accion: String, val revision: Long, val estado: String? = null, val motivo: String? = null,
     val cambioId: Long? = null, val reenvio: Long? = null, val nombre: String? = null,
-    val descripcion: String? = null, val adjuntos: List<AdjuntoCargaEnLinea>? = null
+    val descripcion: String? = null, val adjuntos: List<AdjuntoCargaEnLinea>? = null,
+    val gestion: GestionDocumento? = null
 )
 
 data class RegistroConfirmado(val id: Int)

@@ -126,14 +126,14 @@ class DocumentoEnLineaRepository(
     override fun puedeRevisar(documento: Documento) = ficha(documento.id)?.revisar == true
     override fun puedeRetirar(documento: Documento) = ficha(documento.id)?.retirar == true
 
-    override suspend fun guardar(documento: Documento): Long {
+    override suspend fun guardar(documento: Documento, operacion: String?): Long {
         val clave = documento.copy(fechaCarga = 0, fechaModificacion = 0)
-        val operacion = cargaPendiente?.takeIf { it.first == clave }?.second ?: UUID.randomUUID().toString()
-        cargaPendiente = clave to operacion
+        val idOperacion = operacion ?: cargaPendiente?.takeIf { it.first == clave }?.second ?: UUID.randomUUID().toString()
+        cargaPendiente = clave to idOperacion
         val adjuntos = withContext(Dispatchers.IO) { ArchivosEnLinea.preparar(contexto, documento.archivos()) }
         val confirmacion = enServidor {
-            api.guardar(autorizacion(), RegistroEnLinea(operacion, documento.titularId, documento.tipo,
-                documento.nombre, documento.descripcion, adjuntos))
+            api.guardar(autorizacion(), RegistroEnLinea(idOperacion, documento.titularId, documento.tipo,
+                documento.nombre, documento.descripcion, adjuntos, documento.gestion()))
         }
         cargaPendiente = null
         return confirmacion.id.toLong()
@@ -144,7 +144,8 @@ class DocumentoEnLineaRepository(
             ArchivosEnLinea.preparar(contexto, documento.archivos(), documento.id)
         }
         ejecutar(documento.id, AccionEnLinea("corregir", documento.fechaModificacion, reenvio = reenvioDe,
-            nombre = documento.nombre, descripcion = documento.descripcion, adjuntos = adjuntos))
+            nombre = documento.nombre, descripcion = documento.descripcion, adjuntos = adjuntos,
+            gestion = documento.gestion()))
         return true
     }
 

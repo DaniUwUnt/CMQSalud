@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cl.duoc.cmqsalud.data.RolDemo
 import cl.duoc.cmqsalud.model.FiltroSeguimiento
+import cl.duoc.cmqsalud.model.GestionDocumento
 import cl.duoc.cmqsalud.model.ReglasRevision
 import cl.duoc.cmqsalud.ui.components.AdminPanelHeader
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
@@ -60,6 +61,7 @@ import java.text.DateFormat
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Date
 
@@ -67,7 +69,8 @@ private enum class SeccionSeguimiento(val etiqueta: String, val vacio: String) {
     REVISAR("Por revisar", "No tienes documentos por revisar."),
     MOVIMIENTOS("Movimientos", "Todavía no hay movimientos de documentos."),
     CORRECCIONES("Correcciones", "Todavía no hay correcciones documentales."),
-    RESULTADOS("Resultados", "Todavía no hay decisiones sobre tus documentos.")
+    RESULTADOS("Resultados", "Todavía no hay decisiones sobre tus documentos."),
+    PLAZOS("Plazos", "No hay documentos con plazos para atender.")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -78,15 +81,20 @@ fun SeguimientoScreen(
     authViewModel: AuthViewModel,
     documentos: DocumentoViewModel,
     onDocumento: (Int) -> Unit,
-    onVolver: () -> Unit
+    onVolver: () -> Unit,
+    iniciarEnPlazos: Boolean = false
 ) {
     val pendientes by documentos.documentosPorRevisar.collectAsStateWithLifecycle(initialValue = emptyList())
     val movimientos by documentos.movimientos.collectAsStateWithLifecycle(initialValue = emptyList())
     val correcciones by documentos.seguimiento.collectAsStateWithLifecycle(initialValue = emptyList())
     val decisiones by documentos.decisionesDocumento.collectAsStateWithLifecycle(initialValue = emptyList())
+    val disponibles by documentos.documentos.collectAsStateWithLifecycle(initialValue = emptyList())
+    val puedeVerPlazos = rol in setOf(RolDemo.JEFATURA, RolDemo.RECURSOS_HUMANOS)
+    val secciones = SeccionSeguimiento.entries.filter { it != SeccionSeguimiento.PLAZOS || puedeVerPlazos }
     var seccion by rememberSaveable {
-        mutableStateOf(when (rol) {
-            RolDemo.RECURSOS_HUMANOS, RolDemo.JEFATURA -> SeccionSeguimiento.REVISAR
+        mutableStateOf(when {
+            iniciarEnPlazos && puedeVerPlazos -> SeccionSeguimiento.PLAZOS
+            puedeVerPlazos -> SeccionSeguimiento.REVISAR
             else -> SeccionSeguimiento.MOVIMIENTOS
         })
     }
@@ -117,8 +125,8 @@ fun SeguimientoScreen(
 
     Scaffold(topBar = { AdminPanelHeader("Seguimiento y avisos", "Solicitudes y resultados", onVolver) }) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            SecondaryScrollableTabRow(selectedTabIndex = seccion.ordinal, edgePadding = 0.dp) {
-                SeccionSeguimiento.entries.forEach { opcion ->
+            SecondaryScrollableTabRow(selectedTabIndex = secciones.indexOf(seccion).coerceAtLeast(0), edgePadding = 0.dp) {
+                secciones.forEach { opcion ->
                     Tab(
                         selected = seccion == opcion,
                         onClick = {
@@ -190,10 +198,6 @@ fun SeguimientoScreen(
                     }
                     SeccionSeguimiento.MOVIMIENTOS -> {
                         val visibles = movimientos.filter { filtro.coincideNombre(it.nombre) && filtro.coincideFecha(it.fecha) }
-                        if (movimientos.size >= 50) item {
-                            Text("50 movimientos recientes", style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
                         if (visibles.isEmpty()) item { Text(vacio) }
                         items(visibles, key = { "movimiento_${it.id}" }) { movimiento ->
                             RegistroSeguimiento(movimiento.nombre, movimiento.mensaje, fecha(movimiento.fecha),
@@ -229,6 +233,33 @@ fun SeguimientoScreen(
                                 abrir = { onDocumento(documento.id) }) {
                                 if (documento.observacionRevision.isNotBlank()) Text(documento.observacionRevision)
                             }
+                        }
+                    }
+                    SeccionSeguimiento.PLAZOS -> {
+                        val hoy = LocalDate.now().toEpochDay()
+                        val candidatos = when (rol) {
+                            RolDemo.JEFATURA -> disponibles.filter {
+                                it.tipo == GestionDocumento.PERMISO && it.estado == ReglasRevision.PENDIENTE &&
+                                    documentos.puedeRevisar(it)
+                            }
+                            RolDemo.RECURSOS_HUMANOS -> disponibles.filter { GestionDocumento.contratoEnPlazos(it, hoy) }
+                            else -> emptyList()
+                        }
+                        val visibles = candidatos.filter {
+                            val fechaPlazo = it.fechaLimite?.let { dia ->
+                                LocalDate.ofEpochDay(dia).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+                            } ?: it.fechaCarga
+                            filtro.coincideNombre(it.nombre, it.funcionario) && filtro.coincideFecha(fechaPlazo)
+                        }.sortedWith(compareBy({ it.fechaLimite ?: Long.MAX_VALUE }, { it.fechaCarga }))
+                        if (rol == RolDemo.RECURSOS_HUMANOS) item {
+                            Text("Contratos vencidos o con vencimiento en 30 días",
+                                style = MaterialTheme.typography.labelLarge)
+                        }
+                        if (visibles.isEmpty()) item { Text(vacio) }
+                        items(visibles, key = { "plazo_${it.id}" }) { documento ->
+                            RegistroSeguimiento(documento.nombre,
+                                "${documento.tipo} · ${GestionDocumento.estadoPlazo(documento.fechaLimite, hoy)}",
+                                documento.funcionario, abrir = { onDocumento(documento.id) })
                         }
                     }
                 }

@@ -1,6 +1,5 @@
 package cl.duoc.cmqsalud.ui.screens
 
-import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -24,6 +23,7 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material3.Card
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -51,15 +52,22 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cl.duoc.cmqsalud.data.AdjuntoUtils
 import cl.duoc.cmqsalud.model.DocumentoFormUiState
 import cl.duoc.cmqsalud.model.AdjuntoDocumento
+import cl.duoc.cmqsalud.model.GestionDocumento
 import cl.duoc.cmqsalud.ui.components.AppHeader
 import cl.duoc.cmqsalud.ui.components.BotonPrincipal
 import cl.duoc.cmqsalud.ui.components.CampoFormulario
+import cl.duoc.cmqsalud.ui.components.CamposGestionDocumento
+import cl.duoc.cmqsalud.ui.components.ListaComprobacionDocumento
 import cl.duoc.cmqsalud.ui.components.TipoDocumentoSelector
 import cl.duoc.cmqsalud.ui.components.MiniaturaAdjunto
 import cl.duoc.cmqsalud.viewmodel.CatalogoUiState
 import cl.duoc.cmqsalud.viewmodel.CatalogoViewModel
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 /** La misma pantalla sirve para RF03 registrar y para editar un documento existente. */
@@ -124,7 +132,9 @@ private fun FormularioDocumento(
     }.filter { it.tipo.nombre in tiposPermitidos }
     val tipoDisponible = tiposDisponibles.any { it.tipo.nombre == state.tipo }
     LaunchedEffect(estadoCatalogo, tiposDisponibles, state.tipo) {
-        if (!edicion && estadoCatalogo != CatalogoUiState.Cargando && state.tipo.isNotBlank() && !tipoDisponible) {
+        if (!edicion && (estadoCatalogo is CatalogoUiState.Datos || estadoCatalogo is CatalogoUiState.Error) &&
+            tiposPermitidos.isNotEmpty() && state.tipo.isNotBlank() && !tipoDisponible
+        ) {
             viewModel.onTipoChange("")
         }
     }
@@ -139,21 +149,38 @@ private fun FormularioDocumento(
     var rutaPendiente by rememberSaveable { mutableStateOf<String?>(null) }
     var errorAdjunto by remember { mutableStateOf<String?>(null) }
     var elegirTitular by remember { mutableStateOf(false) }
+    var copiando by remember { mutableStateOf(false) }
+    var confirmarDescarte by rememberSaveable { mutableStateOf(false) }
+    val ambito = rememberCoroutineScope()
+    val documentos by viewModel.documentos.collectAsStateWithLifecycle(initialValue = emptyList())
+    val contratos = if (state.tipo == GestionDocumento.ANEXO && state.titularId != null) {
+        documentos.filter { it.titularId == state.titularId && it.tipo == GestionDocumento.CONTRATO && !it.soloEstado }
+    } else emptyList()
 
     val selectorArchivo = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        val seleccionados = uris.map { uri ->
-            try {
-                context.contentResolver.takePersistableUriPermission(
-                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (_: SecurityException) {
-                // El proveedor no siempre permite persistir el permiso; se intenta usar la URI.
-            }
-            AdjuntoDocumento(uri.toString(), AdjuntoUtils.nombre(context, uri))
-        }
-        if (seleccionados.isNotEmpty()) {
-            viewModel.agregarAdjuntos(seleccionados)
+        if (uris.isNotEmpty()) {
+            copiando = true
             errorAdjunto = null
+            ambito.launch {
+                try {
+                    val seleccionados = withContext(Dispatchers.IO) {
+                        uris.distinct().mapNotNull { uri ->
+                            val nombre = AdjuntoUtils.nombre(context, uri)
+                            try {
+                                AdjuntoDocumento(AdjuntoUtils.conservar(context, uri.toString(), nombre), nombre)
+                            } catch (cancelacion: CancellationException) {
+                                throw cancelacion
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                    }
+                    viewModel.agregarAdjuntos(seleccionados)
+                    if (seleccionados.size < uris.distinct().size) errorAdjunto = "No se pudieron copiar todos los archivos."
+                } finally {
+                    copiando = false
+                }
+            }
         }
     }
 
@@ -231,6 +258,7 @@ private fun FormularioDocumento(
                     onSeleccionar = viewModel::onTipoChange
                 )
             }
+            CamposGestionDocumento(state, contratos, viewModel::onFechaLimiteChange, viewModel::onContratoChange)
 
             if (elegirTitular) {
                 androidx.compose.material3.AlertDialog(onDismissRequest = { elegirTitular = false },
@@ -268,7 +296,7 @@ private fun FormularioDocumento(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
-                            enabled = !state.guardando,
+                            enabled = !state.guardando && !copiando,
                             onClick = {
                                 try {
                                     val archivo = AdjuntoUtils.crearArchivoFoto(context)
@@ -285,7 +313,7 @@ private fun FormularioDocumento(
                             Text(" Cámara")
                         }
                         OutlinedButton(
-                            enabled = !state.guardando,
+                            enabled = !state.guardando && !copiando,
                             onClick = { selectorArchivo.launch(arrayOf("application/pdf", "image/*")) },
                             modifier = Modifier.weight(1f)
                         ) {
@@ -308,9 +336,11 @@ private fun FormularioDocumento(
                     errorAdjunto?.let {
                         Text(it, color = MaterialTheme.colorScheme.error)
                     }
+                    if (copiando) Text("Preparando archivos…", style = MaterialTheme.typography.bodySmall)
                 }
             }
 
+            ListaComprobacionDocumento(state)
             BotonPrincipal(
                 texto = when {
                     state.guardando -> "Guardando..."
@@ -318,11 +348,17 @@ private fun FormularioDocumento(
                     else -> "Guardar documento"
                 },
                 onClick = viewModel::guardarDocumento,
-                enabled = !state.guardando && !state.guardadoExitoso &&
+                enabled = !state.guardando && !state.guardadoExitoso && !copiando &&
                     (edicion || (tiposDisponibles.isNotEmpty() && (state.tipo.isBlank() || tipoDisponible)))
             )
             state.errorGuardado?.let {
                 Text(it, color = MaterialTheme.colorScheme.error)
+            }
+            if (!edicion && state.borradorGuardado && !state.guardando && !state.guardadoExitoso) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Borrador guardado", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                    TextButton(enabled = !copiando, onClick = { confirmarDescarte = true }) { Text("Descartar") }
+                }
             }
             OutlinedButton(
                 onClick = onVolver,
@@ -332,6 +368,20 @@ private fun FormularioDocumento(
                 Text(if (edicion) "Volver al detalle" else "Volver al listado")
             }
         }
+    }
+    if (confirmarDescarte) {
+        AlertDialog(
+            onDismissRequest = { confirmarDescarte = false },
+            title = { Text("¿Descartar borrador?") },
+            text = { Text("Se borrará el borrador de este dispositivo.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.descartarBorrador()
+                    confirmarDescarte = false
+                }) { Text("Descartar borrador") }
+            },
+            dismissButton = { TextButton(onClick = { confirmarDescarte = false }) { Text("Cancelar") } }
+        )
     }
 
     // Dialog usa una ventana superpuesta: no depende del desplazamiento del formulario.

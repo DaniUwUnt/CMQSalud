@@ -17,7 +17,9 @@ import java.util.Date
 
 enum class DestinoAviso { EQUIPO, SEGUIMIENTO }
 
-data class AperturaAviso(val cuenta: String, val destino: DestinoAviso)
+data class AperturaAviso(
+    val cuenta: String, val destino: DestinoAviso, val documentoId: Int? = null, val miembro: String? = null
+)
 
 internal fun MensajeEquipo.claveChat() = "$autorId/$id"
 
@@ -59,16 +61,15 @@ class AvisosAndroid(context: Context) {
         }
     }
 
-    fun observarDocumentos(cuenta: String, avisos: List<AvisoDocumental>, fechaLeida: Long) {
+    fun observarDocumentos(cuenta: String, avisos: List<AvisoDocumental>, fechaLeida: Long, miembro: String? = null) {
         synchronized(registroDocumentos) {
             if (!activos(cuenta) || !permitidos()) return
-            val recientes = avisos.filter { it.fecha > fechaLeida }.sortedByDescending { it.fecha }
+            val recientes = avisos.filter { it.fecha > fechaLeida }.sortedByDescending { it.fecha }.take(200)
             val clave = "documentos_$cuenta"
             val entregados = prefs.getStringSet(clave, emptySet()).orEmpty()
             val nuevos = recientes.filterNot { it.clave in entregados }
             if (nuevos.isNotEmpty()) {
-                publicar(AVISO_DOCUMENTOS, CANAL_DOCUMENTOS, cuenta, DestinoAviso.SEGUIMIENTO, "Seguimiento documental",
-                    nuevos.map(AvisoDocumental::mensaje))
+                publicarDocumentos(cuenta, nuevos, miembro)
             } else if (recientes.isEmpty()) {
                 gestor.cancel(AVISO_DOCUMENTOS)
             }
@@ -120,29 +121,34 @@ class AvisosAndroid(context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    private fun publicar(id: Int, canal: String, cuenta: String, destino: DestinoAviso, titulo: String, mensajes: List<String>) {
+    private fun publicarDocumentos(cuenta: String, avisos: List<AvisoDocumental>, miembro: String?) {
         if (!permitidos()) return
         canales()
         val estilo = NotificationCompat.InboxStyle()
-        mensajes.take(5).forEach { estilo.addLine(it) }
+        avisos.take(5).forEach { estilo.addLine(it.mensaje) }
+        val reciente = avisos.first()
         gestor.notify(
-            id, NotificationCompat.Builder(app, canal)
+            AVISO_DOCUMENTOS, NotificationCompat.Builder(app, CANAL_DOCUMENTOS)
                 .setSmallIcon(android.R.drawable.ic_dialog_email)
-                .setContentTitle(titulo)
-                .setContentText(mensajes.first())
+                .setContentTitle("Seguimiento documental")
+                .setContentText(reciente.mensaje)
                 .setStyle(estilo)
-                .setContentIntent(abrir(id, cuenta, destino))
+                .setContentIntent(abrir(AVISO_DOCUMENTOS, cuenta, DestinoAviso.SEGUIMIENTO, reciente.documentoId, miembro))
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setAutoCancel(true)
                 .build()
         )
     }
 
-    private fun abrir(id: Int, cuenta: String, destino: DestinoAviso): PendingIntent {
+    private fun abrir(
+        id: Int, cuenta: String, destino: DestinoAviso, documento: Int? = null, miembro: String? = null
+    ): PendingIntent {
         val intencion = Intent(app, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra(EXTRA_CUENTA, cuenta)
             .putExtra(EXTRA_DESTINO, destino.name)
+            .putExtra(EXTRA_DOCUMENTO, documento ?: 0)
+            .putExtra(EXTRA_MIEMBRO, miembro)
         return PendingIntent.getActivity(app, id, intencion, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
@@ -157,6 +163,8 @@ class AvisosAndroid(context: Context) {
         private const val INDICADOR_ANTERIOR = 301
         const val EXTRA_CUENTA = "cuenta_aviso"
         const val EXTRA_DESTINO = "destino_aviso"
+        const val EXTRA_DOCUMENTO = "documento_aviso"
+        const val EXTRA_MIEMBRO = "miembro_aviso"
         private const val AVISO_CHAT = 302
         private const val AVISO_DOCUMENTOS = 303
         private const val CANAL_INDICADOR_ANTERIOR = "cmq_chat_activo"

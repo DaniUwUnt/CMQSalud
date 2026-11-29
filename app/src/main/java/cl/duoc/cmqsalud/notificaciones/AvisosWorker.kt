@@ -61,7 +61,7 @@ class AvisosWorker(context: Context, parametros: WorkerParameters) : CoroutineWo
                     val novedades = fuente.avisosDocumentales(vinculo.id).first()
                     if (puedePublicar()) avisos.observarDocumentos(cuenta, novedades.map {
                         it.copy(clave = "${vinculo.id}/${it.clave}")
-                    }, auth.lecturaAvisos())
+                    }, auth.lecturaAvisos(), vinculo.id)
                 }
             }
         }
