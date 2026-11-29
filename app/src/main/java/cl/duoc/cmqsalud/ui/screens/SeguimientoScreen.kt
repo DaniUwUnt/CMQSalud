@@ -67,10 +67,10 @@ import java.util.Date
 
 private enum class SeccionSeguimiento(val etiqueta: String, val vacio: String) {
     REVISAR("Por revisar", "No tienes documentos por revisar."),
+    PLAZOS("Plazos", "No hay documentos con plazos para atender."),
     MOVIMIENTOS("Movimientos", "Todavía no hay movimientos de documentos."),
     CORRECCIONES("Correcciones", "Todavía no hay correcciones documentales."),
-    RESULTADOS("Resultados", "Todavía no hay decisiones sobre tus documentos."),
-    PLAZOS("Plazos", "No hay documentos con plazos para atender.")
+    RESULTADOS("Resultados", "Todavía no hay decisiones sobre tus documentos.")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -81,8 +81,7 @@ fun SeguimientoScreen(
     authViewModel: AuthViewModel,
     documentos: DocumentoViewModel,
     onDocumento: (Int) -> Unit,
-    onVolver: () -> Unit,
-    iniciarEnPlazos: Boolean = false
+    onVolver: () -> Unit
 ) {
     val pendientes by documentos.documentosPorRevisar.collectAsStateWithLifecycle(initialValue = emptyList())
     val movimientos by documentos.movimientos.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -92,11 +91,7 @@ fun SeguimientoScreen(
     val puedeVerPlazos = rol in setOf(RolDemo.JEFATURA, RolDemo.RECURSOS_HUMANOS)
     val secciones = SeccionSeguimiento.entries.filter { it != SeccionSeguimiento.PLAZOS || puedeVerPlazos }
     var seccion by rememberSaveable {
-        mutableStateOf(when {
-            iniciarEnPlazos && puedeVerPlazos -> SeccionSeguimiento.PLAZOS
-            puedeVerPlazos -> SeccionSeguimiento.REVISAR
-            else -> SeccionSeguimiento.MOVIMIENTOS
-        })
+        mutableStateOf(if (puedeVerPlazos) SeccionSeguimiento.REVISAR else SeccionSeguimiento.MOVIMIENTOS)
     }
     var busqueda by rememberSaveable { mutableStateOf("") }
     var desdeDia by rememberSaveable { mutableStateOf<Long?>(null) }

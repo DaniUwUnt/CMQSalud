@@ -1,4 +1,4 @@
-# CMQ Salud 1.11.0-ev3
+# CMQ Salud 1.11.1-ev3
 
 ## Cuentas y alcance de la evaluación
 
@@ -19,7 +19,7 @@ IT3 pide conectar una función real de la app a un endpoint GET y mostrar carga,
 9. En **Panel de administración → Administrar esta cuenta → Cambiar correo**, el administrador puede corregir el correo de ingreso de otra cuenta. El cambio mantiene su identificador y queda registrado en el historial de cuentas. **Mi perfil → Editar contacto** permite editar los teléfonos.
 10. El administrador puede corregir nombre, RUT ficticio, región y comuna desde **Editar datos** en el panel. Los cambios se guardan en las cuentas de esa instalación y quedan en el historial de cuentas. En **Mi perfil**, estos datos son de consulta.
 11. **Seguimiento y avisos** permite saltar entre **Por revisar**, **Movimientos**, **Correcciones** y **Resultados**. La búsqueda y el rango de fechas se aplican a la sección abierta. Los rangos incluyen ambos días y usan la hora del dispositivo. En Correcciones, el filtro considera la fecha de solicitud y la de revisión. Movimientos permite consultar el historial disponible para la cuenta según su rol.
-12. **Plazos de documentos**, accesible desde Inicio y Seguimiento, muestra permisos pendientes para Jefatura y contratos aprobados vencidos o con vencimiento en los próximos 30 días para RR. HH. La fecha se declara en el registro o se propone mediante una corrección.
+12. Desde **Inicio → Seguimiento y avisos → Plazos**, Jefatura ve los permisos pendientes y RR. HH. ve los contratos aprobados vencidos o con vencimiento en los próximos 30 días. La fecha se declara en el registro o se propone mediante una corrección.
 13. En **Nuevo**, el bloque **Antes de enviar** muestra los campos exigidos y el respaldo sugerido por tipo. La aplicación conserva en el dispositivo el borrador y sus adjuntos para cada cuenta y sala. Se elimina del borrador tras confirmar el registro o elegir **Descartar borrador**.
 14. Al registrar o corregir un anexo puedes vincular un contrato disponible del mismo funcionario. El detalle permite abrir el contrato o sus anexos autorizados. Al tocar un aviso documental, la aplicación abre el registro autorizado. Un registro que dejó de estar disponible lleva a Seguimiento.
 

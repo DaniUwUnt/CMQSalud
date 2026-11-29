@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -23,9 +24,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.ArrowForwardIos
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -71,7 +74,6 @@ fun HomeScreen(
     onAbrirAuditoriaDocumental: (() -> Unit)? = null,
     onAbrirDocumentos: () -> Unit,
     onAbrirSolicitudes: () -> Unit,
-    onAbrirPlazos: (() -> Unit)? = null,
     avisosNuevos: Int = 0,
     onAbrirPapelera: (() -> Unit)? = null,
     onVerDetalle: (Int) -> Unit
@@ -132,11 +134,15 @@ fun HomeScreen(
                     OutlinedButton(onClick = onAbrirSolicitudes, modifier = Modifier.fillMaxWidth()) {
                         Text(if (avisosNuevos > 0) "Seguimiento y avisos ($avisosNuevos)" else "Seguimiento y avisos")
                     }
-                    onAbrirPlazos?.let {
-                        TextButton(onClick = it, modifier = Modifier.fillMaxWidth()) { Text("Plazos de documentos") }
-                    }
-                    onAbrirPapelera?.let {
-                        TextButton(onClick = it, modifier = Modifier.fillMaxWidth()) { Text("Papelera documental") }
+                    onAbrirPapelera?.let { abrirPapelera ->
+                        FilledTonalButton(
+                            onClick = abrirPapelera,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        ) {
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(Modifier.size(8.dp))
+                            Text("Papelera documental")
+                        }
                     }
                 }
             }

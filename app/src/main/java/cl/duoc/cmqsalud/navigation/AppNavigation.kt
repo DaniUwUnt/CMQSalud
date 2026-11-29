@@ -77,7 +77,6 @@ object Routes {
     const val EQUIPO = "equipo"
     const val CREAR_CUENTA = "crear_cuenta"
     const val SEGUIMIENTO = "seguimiento"
-    const val PLAZOS = "plazos"
     const val PAPELERA = "papelera"
 
     fun detalle(id: Int) = "detalle/$id"
@@ -116,7 +115,6 @@ fun AppNavigation(
     val solicitudAviso by aperturaAvisos.collectAsStateWithLifecycle()
     val rutaActual = entrada?.destination?.route
     val rolDocumental = cuentaDocumental?.rol
-    val puedeVerPlazos = rolDocumental in setOf(RolDemo.JEFATURA, RolDemo.RECURSOS_HUMANOS)
     val contexto = LocalContext.current.applicationContext
     val borradores = remember(contexto) { BorradoresDocumento(contexto) }
     val claveBorrador = "${usuario.id}/${miembroDocumental ?: "local"}"
@@ -221,7 +219,6 @@ fun AppNavigation(
                     rol = rolDocumental ?: usuario.rol,
                     onAbrirDocumentos = { irPestana(Routes.DOCUMENTOS) },
                     onAbrirSolicitudes = { navController.navigate(Routes.SEGUIMIENTO) },
-                    onAbrirPlazos = if (puedeVerPlazos) ({ navController.navigate(Routes.PLAZOS) }) else null,
                     avisosNuevos = nuevos,
                     onAbrirPapelera = if (rolDocumental == RolDemo.RECURSOS_HUMANOS) {
                         { navController.navigate(Routes.PAPELERA) }
@@ -250,19 +247,15 @@ fun AppNavigation(
                     onActivarBiometria = onActivarBiometria,
                     notificacionesActivas = avisosActivos,
                     onConfigurarAvisos = configurarAvisos,
-                    onSeguimiento = { navController.navigate(Routes.SEGUIMIENTO) },
                     rolEquipo = rolDocumental.takeIf { enLinea })
             }
             composable(Routes.EQUIPO) {
                 EquipoScreen(equipoActual, onConfigurarServidor = configurar)
             }
-            listOf(Routes.SEGUIMIENTO, Routes.PLAZOS).forEach { ruta ->
-                composable(ruta) {
-                    SeguimientoScreen(usuario.id, rolDocumental ?: usuario.rol, authViewModel, viewModel,
-                        onDocumento = { navController.navigate(Routes.detalle(it)) },
-                        onVolver = { navController.popBackStack() },
-                        iniciarEnPlazos = ruta == Routes.PLAZOS)
-                }
+            composable(Routes.SEGUIMIENTO) {
+                SeguimientoScreen(usuario.id, rolDocumental ?: usuario.rol, authViewModel, viewModel,
+                    onDocumento = { navController.navigate(Routes.detalle(it)) },
+                    onVolver = { navController.popBackStack() })
             }
             if (rolDocumental == RolDemo.RECURSOS_HUMANOS) composable(Routes.PAPELERA) {
                 AuditoriaScreen(viewModel, onVolver = { navController.popBackStack() }, mostrarPapelera = true)

@@ -28,7 +28,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Group
-import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.AlertDialog
@@ -82,7 +81,6 @@ import cl.duoc.cmqsalud.viewmodel.AuthViewModel
 fun PerfilScreen(
     viewModel: AuthViewModel,
     onCerrarSesion: () -> Unit,
-    onSeguimiento: () -> Unit,
     onActivarBiometria: (String) -> Unit,
     notificacionesActivas: Boolean,
     onConfigurarAvisos: (Boolean) -> Unit,
@@ -140,10 +138,6 @@ fun PerfilScreen(
                     },
                     onBloquear = viewModel::cerrarSesion
                 )
-                TextButton(onClick = onSeguimiento, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Outlined.History, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Text("Seguimiento y avisos", Modifier.padding(start = 8.dp))
-                }
             }
             OutlinedButton(
                 onClick = onCerrarSesion,
