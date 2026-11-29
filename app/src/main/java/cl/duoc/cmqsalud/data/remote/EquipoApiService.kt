@@ -3,6 +3,7 @@ package cl.duoc.cmqsalud.data.remote
 import cl.duoc.cmqsalud.model.MensajeEquipo
 import cl.duoc.cmqsalud.model.MiembroEquipo
 import cl.duoc.cmqsalud.model.ReferenciaMensaje
+import cl.duoc.cmqsalud.data.RolDemo
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
@@ -12,7 +13,13 @@ import retrofit2.http.PUT
 
 data class InvitacionEquipo(val codigo: String, val foto: String?)
 data class IngresoEquipo(val correo: String, val clave: String, val conectar: Boolean = false, val foto: String? = null)
-data class SesionEquipo(val token: String? = null, val segundos: Long = 0, val vinculo: VinculoEquipo? = null)
+data class CuentaPublicadaEquipo(
+    val id: String?, val nombre: String?, val rol: RolDemo?, val unidad: String?, val cargo: String?
+)
+data class SesionEquipo(
+    val token: String? = null, val segundos: Long = 0, val vinculo: VinculoEquipo? = null,
+    val cuenta: CuentaPublicadaEquipo? = null
+)
 data class CuentaParaEquipo(
     val id: String, val correo: String, val nombre: String, val cargo: String,
     val rol: String, val unidad: String, val accesoSensible: Boolean, val habilitada: Boolean,

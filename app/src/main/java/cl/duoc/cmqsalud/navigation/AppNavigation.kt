@@ -223,10 +223,10 @@ fun AppNavigation(
                     onAbrirPapelera = if (rolDocumental == RolDemo.RECURSOS_HUMANOS) {
                         { navController.navigate(Routes.PAPELERA) }
                     } else null,
-                    onAbrirAdmin = if (usuario.rol == RolDemo.ADMINISTRADOR) {
+                    onAbrirAdmin = if (usuario.administraDispositivo) {
                         { navController.navigate(Routes.ADMINISTRACION) }
                     } else null,
-                    onAbrirAuditoriaDocumental = if (rolDocumental == RolDemo.ADMINISTRADOR && usuario.rol != RolDemo.ADMINISTRADOR) {
+                    onAbrirAuditoriaDocumental = if (rolDocumental == RolDemo.ADMINISTRADOR && !usuario.administraDispositivo) {
                         { navController.navigate(Routes.AUDITORIA) }
                     } else null,
                     onVerDetalle = { id -> navController.navigate(Routes.detalle(id)) }
@@ -273,7 +273,7 @@ fun AppNavigation(
                     onVolver = { irPestana(Routes.DOCUMENTOS) }
                 )
             }
-            if (usuario.rol == RolDemo.ADMINISTRADOR) {
+            if (usuario.administraDispositivo) {
                 composable(Routes.ADMINISTRACION) {
                     AdministracionScreen(
                         viewModel = authViewModel,
@@ -286,7 +286,7 @@ fun AppNavigation(
                     RegistroUsuarioScreen(authViewModel, configurar = false, onVolver = { navController.popBackStack() })
                 }
             }
-            if (usuario.rol == RolDemo.ADMINISTRADOR || rolDocumental == RolDemo.ADMINISTRADOR) composable(Routes.AUDITORIA) {
+            if (usuario.administraDispositivo || rolDocumental == RolDemo.ADMINISTRADOR) composable(Routes.AUDITORIA) {
                 AuditoriaScreen(viewModel = viewModel, onVolver = { navController.popBackStack() })
             }
             composable(

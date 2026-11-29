@@ -264,6 +264,7 @@ fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrir
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Envía las cuentas, permisos y verificadores de contraseña a ${java.net.URI(servidor).host}. Usa el dispositivo donde el administrador gestiona las cuentas ficticias del equipo.")
+                    Text("Usa el código privado que muestra el servidor. Las cuentas ya publicadas se reutilizan al iniciar sesión.")
                     OutlinedTextField(codigo, { codigo = it }, label = { Text("Código privado de administración") },
                         singleLine = true, visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))

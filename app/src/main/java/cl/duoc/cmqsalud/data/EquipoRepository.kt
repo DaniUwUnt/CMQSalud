@@ -25,7 +25,7 @@ class EquipoRepository(
 ) {
     private val vinculos = VinculosEquipo(context)
     val servicioConfigurado = api != null
-    val accesoDirecto = ConfiguracionServidor.accesoDirecto(baseUrl)
+    val accesoDirecto = ConfiguracionServidor.accesoDirecto(baseUrl) || auth.sesionActual()?.origenEquipo == baseUrl
 
     private var perfilEnCache: Triple<String, Long, PerfilEquipoRemoto>? = null
 
@@ -39,7 +39,8 @@ class EquipoRepository(
     }.flowOn(Dispatchers.IO)
 
     fun leerVinculo(id: String): VinculoEquipo? {
-        if (api == null || auth.sesionActual()?.id != id) return null
+        val usuario = auth.sesionActual() ?: return null
+        if (api == null || usuario.id != id || (usuario.origenEquipo != null && usuario.origenEquipo != baseUrl)) return null
         return vinculos.leer(id, baseUrl)
     }
 
@@ -77,8 +78,11 @@ class EquipoRepository(
         requireNotNull(api).consultar(autorizar(id, vinculo))
 
     suspend fun presencia(id: String, vinculo: VinculoEquipo, previo: PerfilEquipoRemoto?, escribiendo: Boolean): PerfilEquipoRemoto {
+        val usuario = usuarioActivo(id)
         val perfil = perfilCompartido(id)
-        requireNotNull(api).presencia(autorizar(id, vinculo), PresenciaEquipo(true, perfil.takeIf { it != previo }, escribiendo))
+        val publicarPerfil = perfil != previo &&
+            (usuario.origenEquipo == null || perfil.foto != null || auth.fotoEquipoFueEditada(id))
+        requireNotNull(api).presencia(autorizar(id, vinculo), PresenciaEquipo(true, perfil.takeIf { publicarPerfil }, escribiendo))
         return perfil
     }
 
@@ -102,6 +106,7 @@ class EquipoRepository(
 
     suspend fun enviarLocal(id: String, envio: EnvioEquipo) {
         val usuario = usuarioActivo(id)
+        check(usuario.origenEquipo == null) { "Vuelve a conectar tu cuenta de Equipo para enviar mensajes." }
         val texto = requireNotNull(MensajeEquipo.normalizar(envio.texto))
         val respuesta = envio.respuestaA?.let { referencia ->
             requireNotNull(dao.buscar(referencia.id, referencia.autorId)) { "El mensaje citado ya no está disponible." }.citar()

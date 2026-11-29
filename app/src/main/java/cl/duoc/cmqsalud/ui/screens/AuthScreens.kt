@@ -69,7 +69,8 @@ import cl.duoc.cmqsalud.viewmodel.AuthViewModel
 import cl.duoc.cmqsalud.viewmodel.ModoIngreso
 
 @Composable
-fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapido: () -> Unit) {
+fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapido: () -> Unit,
+    onConfigurarServidor: () -> Unit) {
     val estado by viewModel.estado.collectAsStateWithLifecycle()
     val servidor by viewModel.servidorEquipo.collectAsStateWithLifecycle()
     val accesoDirecto = ConfiguracionServidor.accesoDirecto(servidor)
@@ -182,6 +183,8 @@ fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapi
                     modifier = Modifier.fillMaxWidth()) { Text("Configurar administración del piloto") }
             }
         }
+        TextButton(onClick = onConfigurarServidor, enabled = !estado.procesando,
+            modifier = Modifier.fillMaxWidth()) { Text("Configurar servidor de Equipo") }
     }
 
     if (mostrarDialogoRecuperacion) {

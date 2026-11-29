@@ -30,19 +30,19 @@ class DocumentoRepository(
     private val dao = database.documentoDao()
 
     override fun observarTodos() = combine(dao.observarTodos(), auth.cambios) { documentos, _ ->
-        val usuario = auth.sesionActual() ?: return@combine emptyList()
+        val usuario = auth.sesionLocal() ?: return@combine emptyList()
         documentos.mapNotNull { visible(usuario, it) }
     }
 
     override fun observarPorId(id: Int) = combine(dao.observarPorId(id), auth.cambios) { documento, _ ->
-        val usuario = auth.sesionActual() ?: return@combine null
+        val usuario = auth.sesionLocal() ?: return@combine null
         documento?.takeIf { it.deletedAt == null }?.let { visible(usuario, it) }
     }
 
     override fun observarHistorial(id: Int) = combine(
         dao.observarHistorial(id), dao.observarPorId(id), auth.cambios
     ) { eventos, documento, _ ->
-        val usuario = auth.sesionActual()
+        val usuario = auth.sesionLocal()
         if (usuario != null && documento != null && documento.deletedAt == null &&
             acceso(usuario, documento) == Acceso.COMPLETO
         ) eventos.map { if (usuario.rol == RolDemo.RECURSOS_HUMANOS) it else it.copy(motivoRetiro = null) }
@@ -52,14 +52,14 @@ class DocumentoRepository(
     override fun observarCambios(id: Int) = combine(
         dao.observarCambiosDocumento(id), dao.observarPorId(id), auth.cambios
     ) { cambios, documento, _ ->
-        val usuario = auth.sesionActual()
+        val usuario = auth.sesionLocal()
         if (usuario != null && documento != null && documento.deletedAt == null &&
             acceso(usuario, documento) == Acceso.COMPLETO
         ) cambios else emptyList()
     }
 
     override fun observarSeguimiento() = combine(dao.observarTodos(), dao.observarCambios(), auth.cambios) { docs, cambios, _ ->
-        val usuario = auth.sesionActual() ?: return@combine emptyList()
+        val usuario = auth.sesionLocal() ?: return@combine emptyList()
         val documentos = docs.associateBy(Documento::id)
         cambios.mapNotNull { cambio ->
             val documento = documentos[cambio.documentoId] ?: return@mapNotNull null
@@ -70,7 +70,7 @@ class DocumentoRepository(
     }
 
     override fun observarDocumentosPorRevisar() = combine(dao.observarTodos(), dao.observarCambios(), auth.cambios) { docs, cambios, _ ->
-        val usuario = auth.sesionActual() ?: return@combine emptyList()
+        val usuario = auth.sesionLocal() ?: return@combine emptyList()
         val conCorreccionPendiente = cambios.asSequence().filter { it.estado == ReglasRevision.PENDIENTE }
             .map { it.documentoId }.toSet()
         docs.filter { documento ->
@@ -81,7 +81,7 @@ class DocumentoRepository(
     }
 
     override fun observarDecisionesDocumento() = combine(dao.observarTodos(), dao.observarCambios(), auth.cambios) { docs, cambios, _ ->
-        val usuario = auth.sesionActual() ?: return@combine emptyList()
+        val usuario = auth.sesionLocal() ?: return@combine emptyList()
         // Al publicar una corrección, ambos registros reciben la misma fecha de revisión.
         val publicaciones = cambios.filter { it.estado == ReglasRevision.APROBADO && it.solicitanteId == usuario.id }
             .map { it.documentoId to it.fechaRevision }.toSet()
@@ -95,7 +95,7 @@ class DocumentoRepository(
     override fun observarPapelera() = combine(
         dao.observarEliminados(), dao.observarCambios(), dao.observarRetiros(), auth.cambios
     ) { documentos, cambios, retiros, _ ->
-        val usuario = auth.sesionActual()?.takeIf { it.rol == RolDemo.RECURSOS_HUMANOS } ?: return@combine emptyList()
+        val usuario = auth.sesionLocal()?.takeIf { it.rol == RolDemo.RECURSOS_HUMANOS } ?: return@combine emptyList()
         val conHistorialDeCambios = cambios.mapTo(mutableSetOf(), CambioDocumento::documentoId)
         val ultimoRetiro = retiros.distinctBy(EventoAuditoriaDocumento::documentoId)
             .associateBy(EventoAuditoriaDocumento::documentoId)
@@ -111,7 +111,7 @@ class DocumentoRepository(
         dao.observarMovimientos((MovimientoDocumental.accionesDePapelera + MovimientoDocumental.accionesDeRevision).toList()),
         dao.observarTodos(), auth.cambios
     ) { eventos, documentos, _ ->
-        val usuario = auth.sesionActual() ?: return@combine emptyList()
+        val usuario = auth.sesionLocal() ?: return@combine emptyList()
         val activos = documentos.asSequence().filter { acceso(usuario, it) == Acceso.COMPLETO }
             .mapTo(mutableSetOf(), Documento::id)
         eventos.asSequence().mapNotNull { evento ->
@@ -125,29 +125,29 @@ class DocumentoRepository(
     }
 
     override fun observarAuditoriaGlobal() = combine(dao.observarAuditoriaGlobal(), auth.cambios) { eventos, _ ->
-        if (auth.sesionActual()?.rol != RolDemo.ADMINISTRADOR) return@combine emptyList()
+        if (auth.sesionLocal()?.rol != RolDemo.ADMINISTRADOR) return@combine emptyList()
         // La auditoría operativa del administrador omite nombres de documentos y observaciones.
         eventos.map { it.copy(documentoNombre = "Registro ${it.documentoId}", descripcion = "Evento documental registrado",
             motivoRetiro = null, tipoDocumento = null, titularId = null, creadoPorId = null) }
     }
 
     override fun titularesDeCarga(): List<UsuarioDemo> {
-        val usuario = auth.sesionActual() ?: return emptyList()
+        val usuario = auth.sesionLocal() ?: return emptyList()
         return auth.titularesDisponibles().filter { AlcanceDocumental.puedeElegirTitular(usuario, it) }
     }
 
-    override fun tiposDeCarga() = auth.sesionActual()?.let(AlcanceDocumental::tiposDeCarga).orEmpty()
-    override fun puedeSolicitar(documento: Documento) = auth.sesionActual()?.let {
+    override fun tiposDeCarga() = auth.sesionLocal()?.let(AlcanceDocumental::tiposDeCarga).orEmpty()
+    override fun puedeSolicitar(documento: Documento) = auth.sesionLocal()?.let {
         AlcanceDocumental.puedeSolicitar(it, documento, titular(documento))
     } ?: false
-    override fun puedeRevisar(documento: Documento) = auth.sesionActual()?.let {
+    override fun puedeRevisar(documento: Documento) = auth.sesionLocal()?.let {
         AlcanceDocumental.puedeRevisar(it, documento, titular(documento))
     } ?: false
-    override fun puedeRetirar(documento: Documento) = auth.sesionActual()?.let {
+    override fun puedeRetirar(documento: Documento) = auth.sesionLocal()?.let {
         AlcanceDocumental.puedeRetirar(it, documento, titular(documento))
     } ?: false
 
-    private fun actor() = auth.sesionActual() ?: error("Inicia sesión para continuar.")
+    private fun actor() = auth.sesionLocal() ?: error("Inicia sesión para continuar.")
     private fun titular(documento: Documento) = auth.buscarTitular(documento.titularId)
     private fun acceso(usuario: UsuarioDemo, documento: Documento) =
         AlcanceDocumental.acceso(usuario, documento, titular(documento))

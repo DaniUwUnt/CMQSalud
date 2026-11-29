@@ -59,7 +59,8 @@ private fun recordarDocumentos(
     local: DocumentoViewModel
 ): ContextoDocumental = key(servidor, miembro) {
     if (miembro == null || servidor.isBlank()) {
-        ContextoDocumental(local, usuario, null)
+        if (usuario.origenEquipo == null) ContextoDocumental(local, usuario, null)
+        else ContextoDocumental(local, null, "Conecta tu cuenta de Equipo para ver los documentos.")
     } else {
         val fabrica = remember(equipo) {
             DocumentoViewModelFactory(DocumentoEnLineaRepository(
@@ -93,12 +94,14 @@ fun CMQSaludApp(
     val usuario = auth.usuario
     val contexto = LocalContext.current.applicationContext
     val avisos = remember(contexto) { AvisosAndroid(contexto) }
+    var mostrarServidor by rememberSaveable { mutableStateOf(false) }
     if (usuario == null) {
         LaunchedEffect(contexto) {
             AvisosWorker.cancelar(contexto)
             avisos.limpiar()
         }
-        AuthNavigation(viewModel = authViewModel, onAccesoRapido = { onBiometria(null) })
+        AuthNavigation(viewModel = authViewModel, onAccesoRapido = { onBiometria(null) },
+            onConfigurarServidor = { mostrarServidor = true })
     } else key(usuario.id, usuario.rol) {
         val servidor by configuracion.url.collectAsStateWithLifecycle()
         val servicios = remember(servidor) {
@@ -172,7 +175,6 @@ fun CMQSaludApp(
                 onDispose { }
             }
         }
-        var mostrarServidor by rememberSaveable { mutableStateOf(false) }
         key(servidor, miembro, cuentaDocumental?.rol) {
             AppNavigation(
                 navController = rememberNavController(),
@@ -195,6 +197,9 @@ fun CMQSaludApp(
             )
         }
         PermisoInicialAvisos(usuario.id, avisos, configurarAvisos)
-        if (mostrarServidor) ConfigurarServidorDialog(configuracion) { mostrarServidor = false }
+    }
+    if (mostrarServidor) ConfigurarServidorDialog(configuracion) {
+        mostrarServidor = false
+        authViewModel.comprobarServidorDeSesion()
     }
 }

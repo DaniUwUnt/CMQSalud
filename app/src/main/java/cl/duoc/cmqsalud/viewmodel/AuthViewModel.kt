@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import retrofit2.HttpException
+import java.io.IOException
 import javax.crypto.Cipher
 
 data class AuthUiState(
@@ -64,7 +65,11 @@ class AuthViewModel(
 ) : ViewModel() {
     val servidorEquipo = configuracion.url
     private val _estado = MutableStateFlow(AuthUiState(
-        usuario = repository.sesionInicial(), cuentaRapida = repository.cuentaRapida()
+        usuario = repository.sesionInicial()?.takeIf { usuario ->
+            val origenCorrecto = usuario.origenEquipo == null || usuario.origenEquipo == servidorEquipo.value
+            if (!origenCorrecto) repository.cerrarSesion()
+            origenCorrecto
+        }, cuentaRapida = repository.cuentaRapida()
     ))
     val estado: StateFlow<AuthUiState> = _estado.asStateFlow()
     private var operacionBiometrica: AccesoBiometrico.Operacion? = null
@@ -74,7 +79,7 @@ class AuthViewModel(
 
     fun actualizarCuentasAdmin() {
         val admin = _estado.value.usuario
-        if (admin?.rol != RolDemo.ADMINISTRADOR) {
+        if (admin?.administraDispositivo != true) {
             _administracion.value = AdministracionUiState(mensaje = "Acceso denegado.")
             return
         }
@@ -89,7 +94,7 @@ class AuthViewModel(
     fun ejecutarAccionAdmin(correo: String, accion: AccionAdmin) {
         if (_administracion.value.procesando) return
         val administrador = _estado.value.usuario
-        if (administrador?.rol != RolDemo.ADMINISTRADOR) {
+        if (administrador?.administraDispositivo != true) {
             _administracion.update { it.copy(mensaje = "Acceso denegado.") }
             return
         }
@@ -122,15 +127,17 @@ class AuthViewModel(
     fun iniciarSesion(correo: String, clave: String, conEquipo: Boolean = false) {
         val correoErr = if (!Patterns.EMAIL_ADDRESS.matcher(correo.trim()).matches())
             "Ingresa un correo electrónico válido." else null
-        iniciar(correoErr, clave, conEquipo) { repository.iniciarSesion(correo, clave) }
+        iniciar(correo, correoErr, clave, conEquipo) { repository.iniciarSesion(correo, clave) }
     }
 
     fun iniciarSesionRecordada(clave: String, conEquipo: Boolean = false) {
         val id = _estado.value.cuentaRapida?.id ?: return
-        iniciar(null, clave, conEquipo) { repository.iniciarSesionRecordada(id, clave) }
+        iniciar(repository.correoCuentaRapida(id), null, clave, conEquipo) {
+            repository.iniciarSesionRecordada(id, clave)
+        }
     }
 
-    private fun iniciar(correoErr: String?, clave: String, conEquipo: Boolean, autenticar: () -> String?) {
+    private fun iniciar(correo: String?, correoErr: String?, clave: String, conEquipo: Boolean, autenticar: () -> String?) {
         if (_estado.value.procesando) return
         val claveErr = if (clave.isBlank()) "La contraseña es obligatoria." else null
         _estado.update {
@@ -145,7 +152,12 @@ class AuthViewModel(
             if (errorLocal == null && !conEquipo && ConfiguracionServidor.accesoDirecto(servidor)) {
                 withContext(Dispatchers.IO) { repository.entrarEnModoLocal(servidor) }
             }
-            val error = errorLocal ?: if (conEquipo) verificarIngresoEnEquipo(clave) else null
+            val error = when {
+                !conEquipo -> errorLocal
+                errorLocal == null -> verificarIngresoEnEquipo(clave)
+                correo != null -> verificarIngresoEnEquipo(clave, correo)
+                else -> errorLocal
+            }
             _estado.update {
                 it.copy(procesando = false, usuario = if (error == null) repository.sesionActual() else null,
                     mensaje = error, cuentaRapida = repository.cuentaRapida())
@@ -153,16 +165,21 @@ class AuthViewModel(
         }
     }
 
-    private suspend fun verificarIngresoEnEquipo(clave: String): String? {
+    private suspend fun verificarIngresoEnEquipo(clave: String, correoPublicado: String? = null): String? {
         val servidor = servidorEquipo.value
         return try {
             require(servidor.isNotBlank()) { "Configura la dirección del servidor desde Equipo." }
-            val id = checkNotNull(repository.sesionActual()).id
             val api = RetrofitCatalogo.crearEquipo(servidor)
-            if (ConfiguracionServidor.accesoDirecto(servidor)) {
-                repository.conectarCuentaEquipo(id, servidor, api, clave)
+            if (correoPublicado != null) {
+                repository.iniciarSesionCuentaPublicada(correoPublicado, servidor, api, clave)
             } else {
-                repository.confirmarCuentaEquipo(id, servidor, api, clave)
+                val id = checkNotNull(repository.sesionActual()).id
+                try {
+                    repository.conectarCuentaEquipo(id, servidor, api, clave)
+                } catch (error: HttpException) {
+                    if (error.code() != 403 || ConfiguracionServidor.accesoDirecto(servidor)) throw error
+                    repository.confirmarCuentaEquipo(id, servidor, api, clave)
+                }
             }
             null
         } catch (error: CancellationException) {
@@ -171,18 +188,22 @@ class AuthViewModel(
         } catch (error: Exception) {
             repository.cerrarSesion()
             when ((error as? HttpException)?.code()) {
-                401 -> "La sala no pudo confirmar tu cuenta. Pide al administrador habilitarla en Equipo."
+                401 -> "Revisa tu correo y contraseña o pide al administrador verificar tu cuenta en Equipo."
                 403 -> "La sala todavía requiere una invitación. Pide al administrador revisar su configuración."
                 404 -> "El servidor configurado todavía no admite el ingreso con Equipo."
                 429 -> "Espera un minuto antes de volver a intentar."
-                else -> "No se pudo confirmar tu cuenta con el servidor de Equipo."
+                else -> when (error) {
+                    is IOException -> "No se pudo conectar con Equipo. Revisa que el servidor esté activo."
+                    is IllegalStateException -> error.message ?: "No se pudo confirmar tu cuenta con Equipo."
+                    else -> "No se pudo confirmar tu cuenta con el servidor de Equipo."
+                }
             }
         }
     }
 
     fun publicarCuentasEnEquipo(codigo: String, alPublicar: () -> Unit) {
         if (_administracion.value.procesando) return
-        val cuenta = _estado.value.usuario?.takeIf { it.rol == RolDemo.ADMINISTRADOR } ?: return
+        val cuenta = _estado.value.usuario?.takeIf { it.administraDispositivo } ?: return
         val servidor = servidorEquipo.value
         if (servidor.isBlank() || codigo.isBlank()) return
         _administracion.update { it.copy(procesando = true, mensaje = null) }
@@ -201,7 +222,8 @@ class AuthViewModel(
                     403 -> "El código privado de administración no corresponde a esta sala."
                     404 -> "El servidor configurado todavía no admite publicar cuentas."
                     409 -> "Un correo de este dispositivo ya pertenece a otra cuenta de la sala."
-                    else -> "No se pudieron actualizar las cuentas en Equipo."
+                    else -> if (error is IOException) "El servidor de Equipo no responde. Revisa la dirección antes de publicar."
+                    else "No se pudieron actualizar las cuentas en Equipo."
                 }
             }
             _administracion.update { it.copy(procesando = false, mensaje = mensaje) }
@@ -224,7 +246,7 @@ class AuthViewModel(
         _estado.update { it.copy(procesando = true, mensaje = null) }
         viewModelScope.launch {
             val resultado = withContext(Dispatchers.Default) {
-                runCatching { repository.prepararBiometria(clave) }
+                runCatching { repository.prepararBiometria(clave, servidorEquipo.value) }
             }
             resultado.onSuccess { operacion ->
                 operacionBiometrica = operacion
@@ -332,7 +354,7 @@ class AuthViewModel(
             _estado.update {
                 it.copy(procesando = false, usuario = repository.sesionActual(), cuentaRapida = repository.cuentaRapida())
             }
-            if (error == null && _estado.value.usuario?.rol == RolDemo.ADMINISTRADOR) actualizarCuentasAdmin()
+            if (error == null && _estado.value.usuario?.administraDispositivo == true) actualizarCuentasAdmin()
             onResultado(error)
         }
     }
@@ -385,6 +407,12 @@ class AuthViewModel(
     }
 
     fun perfilActual() = repository.perfilActual()
+
+    fun comprobarServidorDeSesion() {
+        val origen = estado.value.usuario?.origenEquipo
+        if (origen != null && origen != servidorEquipo.value) cerrarSesion()
+        limpiarErrores()
+    }
 
     fun cerrarSesion() {
         if (_estado.value.procesando) return

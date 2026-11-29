@@ -156,7 +156,10 @@ class CuentasEquipo:
                 raise no_autorizada
             if conectar:
                 actual = db.execute("SELECT * FROM cuentas_equipo WHERE id = ?", (cuenta["id"],)).fetchone()
-                return {"vinculo": self.vincular(db, actual, foto_perfil(datos))}
+                return {
+                    "vinculo": self.vincular(db, actual, foto_perfil(datos)),
+                    "cuenta": {campo: actual[campo] for campo in ("id", "nombre", "rol", "unidad", "cargo")},
+                }
             token = secrets.token_urlsafe(32)
             db.execute("DELETE FROM sesiones_equipo WHERE vence <= ?", (self.equipo.ahora(),))
             db.execute("INSERT INTO sesiones_equipo(token, cuenta, vence) VALUES (?, ?, ?)",
@@ -198,7 +201,7 @@ class CuentasEquipo:
         db.execute("""
             INSERT INTO integrantes(id, token, nombre, cargo, rol, foto) VALUES (?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET token = excluded.token, nombre = excluded.nombre,
-                cargo = excluded.cargo, rol = excluded.rol, foto = excluded.foto,
+                cargo = excluded.cargo, rol = excluded.rol, foto = COALESCE(excluded.foto, integrantes.foto),
                 presente_hasta = 0, escribe_hasta = 0
         """, (identidad, huella(token), cuenta["nombre"], cuenta["cargo"], cuenta["rol"], foto))
         db.execute("""

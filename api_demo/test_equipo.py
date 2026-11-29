@@ -137,7 +137,15 @@ class EquipoTest(unittest.TestCase):
                 directo.iniciar_sesion(dict(ingreso, correo=correo))
             self.assertEqual(HTTPStatus.UNAUTHORIZED, no_autorizada.exception.estado)
 
-        revisor = directo.iniciar_sesion(ingreso)["vinculo"]
+        acceso = directo.iniciar_sesion(ingreso)
+        revisor = acceso["vinculo"]
+        self.assertEqual({
+            "id": rrhh["id"], "nombre": rrhh["nombre"], "rol": "RECURSOS_HUMANOS",
+            "unidad": rrhh["unidad"], "cargo": rrhh["cargo"],
+        }, acceso["cuenta"])
+        with self.assertRaises(ErrorEquipo) as clave_invalida:
+            directo.iniciar_sesion(dict(ingreso, clave="Incorrecta123"))
+        self.assertEqual(HTTPStatus.UNAUTHORIZED, clave_invalida.exception.estado)
         titular = directo.iniciar_sesion(dict(ingreso, correo=personal["correo"], rol="ADMINISTRADOR"))["vinculo"]
         self.assertEqual((rrhh["id"], personal["id"]), (revisor["id"], titular["id"]))
         grupo = self.equipo.consultar("Bearer " + titular["token"])

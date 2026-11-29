@@ -1,6 +1,7 @@
 package cl.duoc.cmqsalud.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.SystemClock
 import cl.duoc.cmqsalud.data.remote.CuentaParaEquipo
@@ -44,8 +45,11 @@ enum class ContratoDemo(val etiqueta: String) {
 
 data class UsuarioDemo(
     val nombre: String, val correo: String, val rol: RolDemo,
-    val id: String, val unidad: String, val accesoSensible: Boolean, val cargo: String = ""
-)
+    val id: String, val unidad: String, val accesoSensible: Boolean, val cargo: String = "",
+    val origenEquipo: String? = null
+) {
+    val administraDispositivo get() = origenEquipo == null && rol == RolDemo.ADMINISTRADOR
+}
 
 data class DatosRegistroUsuario(
     val nombres: String, val apellidoPaterno: String, val apellidoMaterno: String,
@@ -132,12 +136,23 @@ class AuthRepository(context: Context) {
     }
 
     @Synchronized
-    fun sesionActual(): UsuarioDemo? {
-        val correo = preferences.getString("sesion", null) ?: return null
-        val cuenta = obtenerCuenta(correo) ?: return null
-        if (!cuenta.optBoolean("habilitada", true)) return null
-        return usuarioDe(cuenta)
+    fun sesionActual(): UsuarioDemo? =
+        cuentaEnSesion()?.takeIf { it.optBoolean("habilitada", true) }?.let(::usuarioDe)
+
+    @Synchronized
+    internal fun sesionLocal(): UsuarioDemo? = sesionActual()?.takeIf { it.origenEquipo == null }
+
+    private fun cuentaEnSesion(): JSONObject? {
+        val id = preferences.getString("sesion_cuenta_equipo", null)
+        return if (id != null) perfilEquipo(id) else preferences.getString("sesion", null)?.let(::obtenerCuenta)
     }
+
+    private fun guardarSesion(cuenta: JSONObject, editor: SharedPreferences.Editor = preferences.edit()): Boolean =
+        if (cuenta.has("origenEquipo")) {
+            editor.remove("sesion").putString("sesion_cuenta_equipo", cuenta.getString("id")).commit()
+        } else {
+            editor.remove("sesion_cuenta_equipo").putString("sesion", cuenta.getString("correo")).commit()
+        }
 
     @Synchronized
     fun sesionInicial(): UsuarioDemo? {
@@ -160,9 +175,14 @@ class AuthRepository(context: Context) {
     }
 
     @Synchronized
-    internal fun prepararBiometria(clave: String?): AccesoBiometrico.Operacion {
+    internal fun prepararBiometria(clave: String?, origen: String): AccesoBiometrico.Operacion {
         if (clave == null) {
-            check(sesionActual() == null && cuentaRapida() != null)
+            val id = checkNotNull(cuentaRapida()?.id)
+            val vinculo = perfilEquipo(id)?.optString("origenEquipo")
+            require(vinculo == null || (vinculo == origen && vinculos.leer(id, origen) != null)) {
+                "Entra con tu cuenta de Equipo para volver a activar el acceso rápido."
+            }
+            check(sesionActual() == null)
             return biometria.prepararIngreso()
         }
         val sesion = checkNotNull(sesionActual())
@@ -181,7 +201,7 @@ class AuthRepository(context: Context) {
             biometria.activar(operacion, cipher, prueba)
         } else {
             check(sesionActual() == null && biometria.comprobar(operacion, cipher, prueba))
-            check(preferences.edit().putString("sesion", cuenta.getString("correo")).commit())
+            check(guardarSesion(cuenta))
         }
         refrescar()
     }
@@ -211,20 +231,27 @@ class AuthRepository(context: Context) {
     }
 
     @Synchronized
-    private fun registrarCambioFoto() = refrescar()
+    private fun registrarCambioFoto() {
+        sesionActual()?.takeIf { it.origenEquipo != null }?.let {
+            preferences.edit().putBoolean("foto_equipo_editada_${it.id}", true).apply()
+        }
+        refrescar()
+    }
+
+    internal fun fotoEquipoFueEditada(id: String) = preferences.getBoolean("foto_equipo_editada_$id", false)
 
     internal fun avatarEquipo(visor: String, integrante: String): String? =
         if (sesionActual()?.id == visor) fotos.miniatura(integrante) else null
 
     @Synchronized
     internal fun rolesEquipo(visor: String): Map<String, String> =
-        if (sesionActual()?.id == visor) elementos(cargarCuentas()).associate {
+        if (sesionLocal()?.id == visor) elementos(cargarCuentas()).associate {
             it.getString("id") to rolDe(it).name
         } else emptyMap()
 
     @Synchronized
     fun directorioLocal(id: String): List<MiembroEquipo> {
-        if (sesionActual()?.id != id) return emptyList()
+        if (sesionLocal()?.id != id) return emptyList()
         return elementos(cargarCuentas()).filter { it.optBoolean("habilitada", true) }.map { cuenta ->
             val usuario = usuarioDe(cuenta)
             MiembroEquipo(usuario.id, usuario.nombre, usuario.cargo, usuario.id == id, usuario.rol.name)
@@ -234,7 +261,7 @@ class AuthRepository(context: Context) {
     @Synchronized
     fun perfilActual(): PerfilUsuarioDemo? {
         val sesion = sesionActual() ?: return null
-        val cuenta = obtenerCuenta(sesion.correo) ?: return null
+        val cuenta = cuentaEnSesion() ?: return null
         val apellidos = listOf(cuenta.optString("apellidoPaterno"), cuenta.optString("apellidoMaterno"))
             .filter(String::isNotBlank).joinToString(" ")
         return PerfilUsuarioDemo(
@@ -249,7 +276,7 @@ class AuthRepository(context: Context) {
     /** Devuelve null cuando se completa la operación, o un mensaje si falla. */
     @Synchronized
     fun registrar(datos: DatosRegistroUsuario, clave: String, configurar: Boolean = false): String? {
-        val actor = sesionActual()
+        val actor = sesionLocal()
         if (configurar && !requiereConfiguracion()) return "La administración inicial ya está configurada."
         if (!configurar && actor?.rol != RolDemo.ADMINISTRADOR) {
             return "Solo un administrador de RR. HH. puede crear cuentas."
@@ -315,7 +342,7 @@ class AuthRepository(context: Context) {
             }
             val editor = preferences.edit().putString("cuentas", cuentas.toString())
                 .putString("auditoria", audit.toString())
-            if (configurar) editor.putString("sesion", normalized)
+            if (configurar) editor.remove("sesion_cuenta_equipo").putString("sesion", normalized)
             if (editor.commit()) {
                 refrescar()
                 null
@@ -335,15 +362,20 @@ class AuthRepository(context: Context) {
     fun iniciarSesionRecordada(id: String, clave: String): String? {
         val cuenta = id.takeIf { it == biometria.cuenta() }?.let(::cuentaPorId)
             ?: return "El acceso rápido se desactivó. Ingresa con tu correo y contraseña."
+        if (cuenta.has("origenEquipo")) return "Esta cuenta se conecta desde Iniciar sesión con Equipo."
         return autenticar(cuenta, clave, "La contraseña no es correcta.")
     }
+
+    @Synchronized
+    internal fun correoCuentaRapida(id: String): String? =
+        id.takeIf { it == biometria.cuenta() }?.let(::cuentaPorId)?.optString("correo")
 
     private fun autenticar(cuenta: JSONObject, clave: String, errorClave: String): String? {
         if (!cuenta.optBoolean("habilitada", true)) return "Cuenta deshabilitada. Contacta al administrador."
         return try {
             if (!coincideClave(cuenta, clave)) {
                 errorClave
-            } else if (preferences.edit().putString("sesion", cuenta.getString("correo")).commit()) {
+            } else if (guardarSesion(cuenta)) {
                 refrescar()
                 null
             } else {
@@ -363,7 +395,7 @@ class AuthRepository(context: Context) {
     @Synchronized
     fun cerrarSesion() {
         verificacionEquipo = null
-        preferences.edit().remove("sesion").apply()
+        preferences.edit().remove("sesion").remove("sesion_cuenta_equipo").apply()
         refrescar()
     }
 
@@ -397,6 +429,7 @@ class AuthRepository(context: Context) {
         id: String, origen: String, api: EquipoApiService, clave: String
     ): VinculoEquipo {
         val usuario = checkNotNull(sesionActual()?.takeIf { it.id == id })
+        check(usuario.origenEquipo == null || usuario.origenEquipo == origen)
         val foto = withContext(Dispatchers.IO) { avatarEquipo(id, id) }
         val comprobacion = api.iniciarSesion(IngresoEquipo(usuario.correo, clave, conectar = true, foto = foto))
         val vinculo = requireNotNull(comprobacion.vinculo) { "Esta sala todavía requiere invitación." }
@@ -408,6 +441,44 @@ class AuthRepository(context: Context) {
             }
         }
         return vinculo
+    }
+
+    internal suspend fun iniciarSesionCuentaPublicada(correo: String, origen: String, api: EquipoApiService, clave: String) {
+        val email = normalizar(correo)
+        val resultado = api.iniciarSesion(IngresoEquipo(email, clave, conectar = true))
+        val cuenta = checkNotNull(resultado.cuenta) { "El servidor debe actualizarse para reconocer tu cuenta en este celular." }
+        val vinculo = checkNotNull(resultado.vinculo)
+        val miembro = checkNotNull(cuenta.id)
+        check(miembro == vinculo.id && UUID.fromString(miembro).toString() == miembro && vinculo.token.isNotBlank())
+        val nombre = checkNotNull(cuenta.nombre?.takeIf(String::isNotBlank))
+        val rol = checkNotNull(cuenta.rol)
+        val id = UUID.nameUUIDFromBytes("equipo/$origen/$miembro".encodeToByteArray()).toString()
+        withContext(Dispatchers.IO) {
+            // El verificador de este celular se utiliza para el consentimiento biométrico.
+            val salt = ByteArray(16).also(SecureRandom()::nextBytes)
+            val verificador = hash(clave, salt)
+            synchronized(this@AuthRepository) {
+                check(sesionActual() == null)
+                val perfil = (perfilEquipo(id) ?: JSONObject()).apply {
+                    put("id", id)
+                    put("correo", email)
+                    put("nombre", nombre)
+                    put("rol", rol.name)
+                    put("unidad", cuenta.unidad.orEmpty())
+                    put("cargo", cuenta.cargo.orEmpty())
+                    put("origenEquipo", origen)
+                    put("salt", Base64.getEncoder().encodeToString(salt))
+                    put("claveHash", Base64.getEncoder().encodeToString(verificador))
+                }
+                vinculos.guardar(id, origen, vinculo)
+                val editor = preferences.edit().putString(clavePerfilEquipo(id), perfil.toString())
+                if (!guardarSesion(perfil, editor)) {
+                    vinculos.borrar(id, origen, vinculo)
+                    error("No se pudo guardar el acceso a Equipo.")
+                }
+                refrescar()
+            }
+        }
     }
 
     @Synchronized
@@ -514,10 +585,8 @@ class AuthRepository(context: Context) {
     }
 
     private fun esAdministradorActivo(correo: String): Boolean {
-        val actual = preferences.getString("sesion", null)
-        if (actual != normalizar(correo)) return false
-        val cuenta = obtenerCuenta(correo) ?: return false
-        return cuenta.optBoolean("habilitada", true) && rolDe(cuenta) == RolDemo.ADMINISTRADOR
+        val actual = sesionLocal() ?: return false
+        return actual.correo == normalizar(correo) && actual.administraDispositivo
     }
 
     private fun numeroAdministradores(cuentas: JSONArray): Int =
@@ -603,6 +672,14 @@ class AuthRepository(context: Context) {
         val telefono = fijo.trim()
         if (!Regex("[+]569[0-9]{8}").matches(movil)) return "Usa +569 seguido de 8 dígitos."
         if (telefono.isNotBlank() && !Regex("[+]56[0-9]{8,10}").matches(telefono)) return "Revisa el teléfono fijo."
+        if (usuario.origenEquipo != null) {
+            val perfil = perfilEquipo(usuario.id) ?: return "Cuenta no encontrada."
+            perfil.put("celular", movil).put("fijo", telefono)
+            return if (preferences.edit().putString(clavePerfilEquipo(usuario.id), perfil.toString()).commit()) {
+                refrescar()
+                null
+            } else "No se pudo guardar el contacto."
+        }
         val cuentas = cargarCuentas()
         val cuenta = buscarEn(cuentas, usuario.correo) ?: return "Cuenta no encontrada."
         val otras = elementos(cuentas).filter { it.optString("id") != usuario.id }
@@ -647,7 +724,12 @@ class AuthRepository(context: Context) {
     private fun obtenerCuenta(correo: String): JSONObject? = buscarEn(cargarCuentas(), correo)
 
     private fun cuentaPorId(id: String): JSONObject? =
-        elementos(cargarCuentas()).firstOrNull { it.optString("id") == id }
+        elementos(cargarCuentas()).firstOrNull { it.optString("id") == id } ?: perfilEquipo(id)
+
+    private fun clavePerfilEquipo(id: String) = "perfil_equipo_$id"
+
+    private fun perfilEquipo(id: String): JSONObject? =
+        preferences.getString(clavePerfilEquipo(id), null)?.let { runCatching { JSONObject(it) }.getOrNull() }
     private fun buscarEn(cuentas: JSONArray, correo: String): JSONObject? {
         for (i in 0 until cuentas.length()) {
             val cuenta = cuentas.optJSONObject(i) ?: continue
@@ -659,7 +741,7 @@ class AuthRepository(context: Context) {
     private fun usuarioDe(cuenta: JSONObject) = UsuarioDemo(
         cuenta.optString("nombre"), cuenta.optString("correo"), rolDe(cuenta),
         cuenta.optString("id"), cuenta.optString("unidad"), cuenta.optBoolean("accesoSensible"),
-        cuenta.optString("cargo")
+        cuenta.optString("cargo"), cuenta.optString("origenEquipo").takeIf(String::isNotBlank)
     )
 
     private fun rolDe(cuenta: JSONObject?): RolDemo =

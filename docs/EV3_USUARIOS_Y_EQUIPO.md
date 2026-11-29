@@ -1,4 +1,4 @@
-# CMQ Salud 1.11.1-ev3
+# CMQ Salud 1.12.0-ev3
 
 ## Cuentas y alcance de la evaluación
 
@@ -43,7 +43,9 @@ El acceso rápido requiere biometría fuerte compatible y ya configurada. Androi
 
 ## Catálogo y grupo compartido de prueba
 
-La APK preparada para una sala incluye su dirección. Cada participante elige **Iniciar sesión** con su cuenta habilitada y entra al equipo con sus permisos. Si la sesión local ya estaba abierta, **Equipo → Conectar mi cuenta** verifica la contraseña y habilita el acceso. El administrador entra en modo local para publicar las cuentas del piloto antes de la primera prueba. Para publicar cambios de rol o habilitación usa el mismo panel.
+La APK preparada para una sala incluye su dirección. Cada participante elige **Iniciar sesión** con su correo y contraseña. Las cuentas habilitadas por el administrador funcionan también en una instalación nueva cuando se usa el servidor actualizado. Desde la pantalla de acceso se puede configurar otra dirección y elegir **Iniciar sesión con Equipo**. Los permisos de los documentos en línea se leen de la cuenta publicada.
+
+El administrador usa **Publicar cuentas en Equipo** cuando incorpora cuentas o cambia sus datos o permisos. El código privado de administración se obtiene de la consola del servidor. Las cuentas, los documentos y la papelera se conservan al reutilizar la base SQLite de la sala.
 
 Para preparar esa modalidad, inicia el servidor con `--administrar-cuentas --acceso-directo` y la base SQLite de la sala. Empaqueta la app con `-PcmqSalaEquipoUrl=<dirección HTTPS de la sala>`. El servidor valida la cuenta en **POST /equipo/sesiones** y emite el vínculo de acceso con su rol publicado. La APK preparada usa la dirección durante la vigencia del servidor y su enlace HTTPS.
 
