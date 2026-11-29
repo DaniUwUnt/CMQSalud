@@ -24,12 +24,10 @@ import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.ArrowForwardIos
 import androidx.compose.material.icons.outlined.FilterList
-import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedButton
@@ -69,7 +67,6 @@ fun HomeScreen(
     nombreUsuario: String,
     fotoPerfil: Bitmap? = null,
     rol: RolDemo,
-    onCerrarSesion: () -> Unit,
     onAbrirAdmin: (() -> Unit)? = null,
     onAbrirAuditoriaDocumental: (() -> Unit)? = null,
     onAbrirDocumentos: () -> Unit,
@@ -117,10 +114,6 @@ fun HomeScreen(
                                 Text(rol.etiqueta,
                                     color = Color.White.copy(alpha = 0.86f),
                                     style = MaterialTheme.typography.bodyMedium)
-                            }
-                            IconButton(onClick = onCerrarSesion) {
-                                Icon(Icons.Outlined.Logout, contentDescription = "Cerrar sesión",
-                                    tint = Color.White)
                             }
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -273,7 +266,6 @@ fun DocumentosScreen(
     enLinea: Boolean = false,
     estadoConexion: String? = null,
     onNuevoDocumento: (() -> Unit)?,
-    onCerrarSesion: () -> Unit,
     onVerDetalle: (Int) -> Unit
 ) {
     val documentos by viewModel.documentos.collectAsStateWithLifecycle(initialValue = emptyList())
@@ -291,17 +283,12 @@ fun DocumentosScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Documentos", style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold)
-                        Text(if (enLinea) "Registros del grupo en línea" else "Registros de este dispositivo",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    IconButton(onClick = onCerrarSesion) {
-                        Icon(Icons.Outlined.Logout, contentDescription = "Cerrar sesión")
-                    }
+                Column {
+                    Text("Documentos", style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold)
+                    Text(if (enLinea) "Registros del grupo en línea" else "Registros de este dispositivo",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             estadoConexion?.let { estado ->

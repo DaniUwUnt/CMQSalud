@@ -9,60 +9,93 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Logout
+import androidx.compose.material.icons.outlined.Fingerprint
+import androidx.compose.material.icons.outlined.Group
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.TextButton
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.Icon
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Logout
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import cl.duoc.cmqsalud.data.PerfilUsuarioDemo
+import cl.duoc.cmqsalud.data.RolDemo
 import cl.duoc.cmqsalud.ui.components.AppHeader
 import cl.duoc.cmqsalud.ui.components.AvatarPerfil
-import cl.duoc.cmqsalud.data.RolDemo
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
 
 @Composable
 fun PerfilScreen(
-    viewModel: AuthViewModel, onVolver: () -> Unit, onCerrarSesion: () -> Unit,
-    onSeguimiento: () -> Unit, onActivarBiometria: (String) -> Unit,
-    notificacionesActivas: Boolean, onConfigurarAvisos: (Boolean) -> Unit,
+    viewModel: AuthViewModel,
+    onCerrarSesion: () -> Unit,
+    onSeguimiento: () -> Unit,
+    onActivarBiometria: (String) -> Unit,
+    notificacionesActivas: Boolean,
+    onConfigurarAvisos: (Boolean) -> Unit,
     rolEquipo: RolDemo? = null
 ) {
-    var perfil by remember { mutableStateOf(viewModel.perfilActual()) }
-    var mensaje by remember { mutableStateOf<String?>(null) }
-    var editar by remember { mutableStateOf(false) }
-    var consentimiento by remember { mutableStateOf(false) }
-    var confirmarQuitarFoto by remember { mutableStateOf(false) }
-    var mensajeFoto by remember { mutableStateOf<String?>(null) }
     val autenticacion by viewModel.estado.collectAsStateWithLifecycle()
     val usuario = autenticacion.usuario
+    var perfil by remember(usuario?.id) { mutableStateOf(viewModel.perfilActual()) }
+    var editarContacto by rememberSaveable { mutableStateOf(false) }
+    var consentimiento by rememberSaveable { mutableStateOf(false) }
+    var confirmarQuitarFoto by rememberSaveable { mutableStateOf(false) }
+    var mensajeContacto by remember { mutableStateOf<String?>(null) }
+    var mensajeFoto by remember { mutableStateOf<String?>(null) }
     val accesoActivado = usuario != null && autenticacion.cuentaRapida?.id == usuario.id
     val foto by produceState<Bitmap?>(null, usuario?.id, autenticacion.versionFoto) {
         value = usuario?.let { viewModel.fotoActual(it.id) }
@@ -70,85 +103,60 @@ fun PerfilScreen(
     val selectorFoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) viewModel.actualizarFoto(uri) { mensajeFoto = it ?: "Foto guardada." }
     }
-    Scaffold(topBar = {
-        AppHeader(titulo = "Mi perfil", subtitulo = "Datos de cuenta · Entorno de prueba",
-            accion = {
-                IconButton(onClick = onCerrarSesion) {
-                    Icon(Icons.Outlined.Logout, contentDescription = "Cerrar sesión")
-                }
-            })
-    }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            // Capturar el estado delegado en una variable local inmutable permite
-            // acceder a sus propiedades sin errores de smart cast.
-            val datosPerfil = perfil
-            if (datosPerfil == null) {
-                Text("Inicia sesión para ver los datos de tu perfil.")
+    val datos = perfil
+
+    Scaffold(topBar = { AppHeader(titulo = "Mi perfil") }) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (datos == null) {
+                Text("Inicia sesión para ver tus datos.")
             } else {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            AvatarPerfil(usuario?.nombre ?: datosPerfil.nombre, foto, tamano = 64.dp)
-                            Column(Modifier.weight(1f)) {
-                                Text(usuario?.nombre ?: datosPerfil.nombre, style = MaterialTheme.typography.titleLarge)
-                                if (datosPerfil.cargo.isNotBlank()) Text(datosPerfil.cargo)
-                            }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(enabled = !autenticacion.procesando, onClick = {
-                                selectorFoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                            }) { Text(if (foto == null) "Añadir foto" else "Cambiar foto") }
-                            if (foto != null) TextButton(enabled = !autenticacion.procesando,
-                                onClick = { confirmarQuitarFoto = true }) { Text("Quitar foto") }
-                        }
-                        mensajeFoto?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                        Text("Nombre(s): ${datosPerfil.nombre}")
-                        TextoPerfil("Apellidos", datosPerfil.apellidos)
-                        TextoPerfil("RUT ficticio", datosPerfil.rut)
-                        Text("Correo: ${datosPerfil.correo}")
-                        TextoPerfil("Celular", datosPerfil.celular)
-                        TextoPerfil("Fijo", datosPerfil.fijo)
-                        TextoPerfil("Región", datosPerfil.region)
-                        TextoPerfil("Comuna", datosPerfil.comuna)
-                        Text("Rol: ${(rolEquipo ?: datosPerfil.rol).etiqueta}", color = MaterialTheme.colorScheme.primary)
-                    }
+                IdentidadPerfil(
+                    datos = datos,
+                    foto = foto,
+                    rol = rolEquipo ?: datos.rol,
+                    habilitada = !autenticacion.procesando,
+                    mensaje = mensajeFoto,
+                    onElegirFoto = {
+                        selectorFoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    onQuitarFoto = { confirmarQuitarFoto = true }
+                )
+                ContactoPerfil(datos, mensajeContacto, !autenticacion.procesando, onEditar = {
+                    mensajeContacto = null
+                    editarContacto = true
+                })
+                PreferenciasPerfil(
+                    notificaciones = notificacionesActivas,
+                    onConfigurarAvisos = onConfigurarAvisos,
+                    biometria = accesoActivado,
+                    procesando = autenticacion.procesando,
+                    mensajeBiometria = autenticacion.mensaje,
+                    onCambiarBiometria = { activar ->
+                        viewModel.limpiarErrores()
+                        if (activar) consentimiento = true else viewModel.quitarBiometria()
+                    },
+                    onBloquear = viewModel::cerrarSesion
+                )
+                TextButton(onClick = onSeguimiento, modifier = Modifier.fillMaxWidth()) {
+                    Icon(Icons.Outlined.History, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Text("Seguimiento y avisos", Modifier.padding(start = 8.dp))
                 }
-                PreferenciasNotificaciones(notificacionesActivas, onConfigurarAvisos)
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Acceso biométrico", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            if (accesoActivado) "Activado en este dispositivo. Puedes bloquear la app y volver con tu biometría."
-                            else "Puedes usar la huella u otra biometría compatible de tu dispositivo para entrar más rápido.",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        if (accesoActivado) {
-                            OutlinedButton(onClick = viewModel::cerrarSesion, enabled = !autenticacion.procesando,
-                                modifier = Modifier.fillMaxWidth()) { Text("Bloquear aplicación") }
-                            TextButton(onClick = viewModel::quitarBiometria, enabled = !autenticacion.procesando) {
-                                Text("Desactivar acceso biométrico")
-                            }
-                        } else {
-                            OutlinedButton(onClick = { viewModel.limpiarErrores(); consentimiento = true },
-                                enabled = !autenticacion.procesando, modifier = Modifier.fillMaxWidth()) {
-                                Text("Activar acceso biométrico")
-                            }
-                        }
-                        autenticacion.mensaje?.let {
-                            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                }
-                OutlinedButton(onClick = { editar = true }, modifier = Modifier.fillMaxWidth()) { Text("Editar contacto") }
-                OutlinedButton(onClick = onSeguimiento, modifier = Modifier.fillMaxWidth()) { Text("Ver seguimiento y avisos") }
-                mensaje?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
-                Text("Las cuentas antiguas pueden tener datos pendientes. Usa información ficticia en el piloto.",
-                    style = MaterialTheme.typography.bodySmall)
             }
-            OutlinedButton(onClick = onVolver, modifier = Modifier.fillMaxWidth()) { Text("Volver al inicio") }
+            OutlinedButton(
+                onClick = onCerrarSesion,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                enabled = !autenticacion.procesando,
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+            ) {
+                Icon(Icons.AutoMirrored.Outlined.Logout, contentDescription = null, modifier = Modifier.size(20.dp))
+                Text("Cerrar sesión", Modifier.padding(start = 8.dp))
+            }
         }
     }
+
     if (consentimiento) {
         var clave by remember { mutableStateOf("") }
         AlertDialog(
@@ -156,9 +164,12 @@ fun PerfilScreen(
             title = { Text("¿Usar biometría para entrar?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Actívala solo en un dispositivo personal. Cualquier biometría compatible registrada en Android podría desbloquear esta cuenta. Puedes desactivarla cuando quieras.")
-                    OutlinedTextField(clave, { clave = it }, label = { Text("Confirma tu contraseña") },
-                        visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                    Text("Actívala solo en un dispositivo personal. La biometría registrada en Android podrá desbloquear tu cuenta.")
+                    OutlinedTextField(
+                        clave, { clave = it }, label = { Text("Confirma tu contraseña") },
+                        visualTransformation = PasswordVisualTransformation(), singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                    )
                 }
             },
             confirmButton = {
@@ -170,6 +181,7 @@ fun PerfilScreen(
             dismissButton = { TextButton(onClick = { consentimiento = false }) { Text("Ahora no") } }
         )
     }
+
     if (confirmarQuitarFoto) {
         AlertDialog(
             onDismissRequest = { confirmarQuitarFoto = false },
@@ -184,81 +196,227 @@ fun PerfilScreen(
             dismissButton = { TextButton(onClick = { confirmarQuitarFoto = false }) { Text("Cancelar") } }
         )
     }
-    val actual = perfil
-    if (actual != null && editar) {
-        var celular by remember { mutableStateOf(actual.celular) }
-        var fijo by remember { mutableStateOf(actual.fijo) }
-        var error by remember { mutableStateOf<String?>(null) }
-        AlertDialog(
-            onDismissRequest = { if (!autenticacion.procesando) editar = false },
-            title = { Text("Editar contacto") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Text("Para cambiar el correo de ingreso, contacta al administrador del sistema.")
-                    OutlinedTextField(celular, { celular = it; error = null },
-                        label = { Text("Celular (+569)") }, singleLine = true)
-                    OutlinedTextField(fijo, { fijo = it; error = null },
-                        label = { Text("Fijo opcional (+56)") }, singleLine = true)
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = !autenticacion.procesando, onClick = {
-                    viewModel.guardarContacto(celular, fijo) { respuesta ->
-                        error = respuesta
-                        if (respuesta == null) {
-                            perfil = viewModel.perfilActual()
-                            mensaje = "Contacto actualizado."
-                            editar = false
-                        }
-                    }
-                }) { Text("Guardar contacto") }
-            },
-            dismissButton = { TextButton(enabled = !autenticacion.procesando, onClick = { editar = false }) { Text("Cancelar") } }
-        )
-    }
-}
 
-@Composable
-private fun PreferenciasNotificaciones(activas: Boolean, onCambio: (Boolean) -> Unit) {
-    val context = LocalContext.current
-    var revisarPermiso by remember { mutableStateOf(false) }
-    val permiso = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { concedido ->
-        revisarPermiso = !concedido
-        if (concedido) onCambio(true)
-    }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Notificaciones", style = MaterialTheme.typography.titleMedium)
-            Text("Recibe avisos de mensajes nuevos y novedades documentales. En segundo plano, Android puede demorar la entrega.",
-                style = MaterialTheme.typography.bodyMedium)
-            OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
-                if (activas) {
-                    onCambio(false)
-                    revisarPermiso = false
-                } else if (Build.VERSION.SDK_INT >= 33 &&
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                ) {
-                    permiso.launch(Manifest.permission.POST_NOTIFICATIONS)
-                } else if (NotificationManagerCompat.from(context).areNotificationsEnabled()) {
-                    onCambio(true)
-                    revisarPermiso = false
-                } else {
-                    revisarPermiso = true
+    if (datos != null && editarContacto) {
+        EditarContactoDialog(datos, autenticacion.procesando, onCerrar = { editarContacto = false }) { movil, fijo, responder ->
+            viewModel.guardarContacto(movil, fijo) { error ->
+                responder(error)
+                if (error == null) {
+                    perfil = viewModel.perfilActual()
+                    mensajeContacto = "Contacto actualizado."
+                    editarContacto = false
                 }
-            }) { Text(if (activas) "Desactivar notificaciones" else "Activar notificaciones") }
-            if (revisarPermiso) {
-                Text("Permite los avisos de CMQ Salud en los ajustes de Android.", style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = {
-                    context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
-                }) { Text("Abrir ajustes de notificaciones") }
             }
         }
     }
 }
 
 @Composable
-private fun TextoPerfil(titulo: String, valor: String) {
-    Text("$titulo: ${valor.ifBlank { "Pendiente (cuenta anterior)" }}")
+private fun IdentidadPerfil(
+    datos: PerfilUsuarioDemo,
+    foto: Bitmap?,
+    rol: RolDemo,
+    habilitada: Boolean,
+    mensaje: String?,
+    onElegirFoto: () -> Unit,
+    onQuitarFoto: () -> Unit
+) {
+    var menuFoto by rememberSaveable { mutableStateOf(false) }
+    val nombre = listOf(datos.nombre, datos.apellidos).filterNot(String::isBlank).joinToString(" ")
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                AvatarPerfil(nombre, foto, tamano = 60.dp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(nombre, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    if (datos.cargo.isNotBlank()) {
+                        Text(datos.cargo, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+                Box {
+                    IconButton(enabled = habilitada, onClick = {
+                        if (foto == null) onElegirFoto() else menuFoto = true
+                    }) {
+                        Icon(Icons.Outlined.PhotoCamera,
+                            contentDescription = if (foto == null) "Añadir foto" else "Opciones de foto")
+                    }
+                    DropdownMenu(expanded = menuFoto && foto != null, onDismissRequest = { menuFoto = false }) {
+                        DropdownMenuItem(text = { Text("Cambiar foto") }, onClick = { menuFoto = false; onElegirFoto() })
+                        DropdownMenuItem(text = { Text("Quitar foto") }, onClick = { menuFoto = false; onQuitarFoto() })
+                    }
+                }
+            }
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.primary
+            ) {
+                Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Outlined.Group, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Text(rol.etiqueta, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            DatoPerfil("RUT ficticio", datos.rut)
+            mensaje?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
+}
+
+@Composable
+private fun ContactoPerfil(perfil: PerfilUsuarioDemo, mensaje: String?, habilitado: Boolean, onEditar: () -> Unit) {
+    val ubicacion = listOf(perfil.region, perfil.comuna).filterNot(String::isBlank).joinToString(", ")
+    TarjetaPerfil {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Datos de contacto", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = onEditar, enabled = habilitado) { Text("Editar contacto") }
+            }
+            DatoPerfil("Celular", perfil.celular)
+            if (perfil.fijo.isNotBlank()) DatoPerfil("Fijo", perfil.fijo)
+            DatoPerfil("Correo", perfil.correo)
+            DatoPerfil("Ubicación", ubicacion)
+            mensaje?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+        }
+    }
+}
+
+@Composable
+private fun PreferenciasPerfil(
+    notificaciones: Boolean,
+    onConfigurarAvisos: (Boolean) -> Unit,
+    biometria: Boolean,
+    procesando: Boolean,
+    mensajeBiometria: String?,
+    onCambiarBiometria: (Boolean) -> Unit,
+    onBloquear: () -> Unit
+) {
+    val contexto = LocalContext.current
+    val ciclo = LocalLifecycleOwner.current.lifecycle
+    val gestor = remember(contexto) { NotificationManagerCompat.from(contexto) }
+    val configurarAvisos by rememberUpdatedState(onConfigurarAvisos)
+    var permisoAndroid by remember(gestor) { mutableStateOf(gestor.areNotificationsEnabled()) }
+    var solicitarEnAjustes by rememberSaveable { mutableStateOf(false) }
+    val permiso = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { concedido ->
+        permisoAndroid = gestor.areNotificationsEnabled()
+        solicitarEnAjustes = !permisoAndroid
+        if (concedido && permisoAndroid) configurarAvisos(true)
+    }
+
+    LaunchedEffect(ciclo, gestor) {
+        ciclo.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            permisoAndroid = gestor.areNotificationsEnabled()
+            if (permisoAndroid && solicitarEnAjustes) {
+                solicitarEnAjustes = false
+                configurarAvisos(true)
+            }
+        }
+    }
+
+    TarjetaPerfil {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text("Preferencias", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp))
+            OpcionPerfil(
+                titulo = "Notificaciones",
+                icono = Icons.Outlined.Notifications,
+                activada = notificaciones && permisoAndroid,
+                habilitada = !procesando
+            ) { activar ->
+                when {
+                    !activar -> configurarAvisos(false)
+                    permisoAndroid -> configurarAvisos(true)
+                    Build.VERSION.SDK_INT >= 33 && !solicitarEnAjustes &&
+                        ContextCompat.checkSelfPermission(contexto, Manifest.permission.POST_NOTIFICATIONS) !=
+                        PackageManager.PERMISSION_GRANTED -> permiso.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    else -> solicitarEnAjustes = true
+                }
+            }
+            if (solicitarEnAjustes) {
+                TextButton(onClick = {
+                    contexto.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, contexto.packageName))
+                }) { Text("Permitir avisos en ajustes de Android") }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            OpcionPerfil("Acceso biométrico", Icons.Outlined.Fingerprint, biometria, !procesando, onCambiarBiometria)
+            if (biometria) {
+                TextButton(onClick = onBloquear, enabled = !procesando) { Text("Bloquear aplicación") }
+            }
+            mensajeBiometria?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun OpcionPerfil(
+    titulo: String, icono: ImageVector, activada: Boolean, habilitada: Boolean, onCambio: (Boolean) -> Unit
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .toggleable(value = activada, enabled = habilitada, role = Role.Switch, onValueChange = onCambio)
+            .heightIn(min = 52.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icono, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+        Text(titulo, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        Switch(checked = activada, onCheckedChange = null, enabled = habilitada)
+    }
+}
+
+@Composable
+private fun TarjetaPerfil(contenido: @Composable () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) { contenido() }
+}
+
+@Composable
+private fun DatoPerfil(etiqueta: String, valor: String) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text(etiqueta, Modifier.weight(0.34f), color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium)
+        Text(valor.ifBlank { "Sin registrar" }, Modifier.weight(0.66f), style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun EditarContactoDialog(
+    perfil: PerfilUsuarioDemo,
+    procesando: Boolean,
+    onCerrar: () -> Unit,
+    onGuardar: (String, String, (String?) -> Unit) -> Unit
+) {
+    var celular by remember { mutableStateOf(perfil.celular) }
+    var fijo by remember { mutableStateOf(perfil.fijo) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = { if (!procesando) onCerrar() },
+        title = { Text("Editar contacto") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                Text("Para cambiar el correo, contacta al administrador del sistema.")
+                OutlinedTextField(celular, { celular = it; error = null }, label = { Text("Celular (+569)") },
+                    singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
+                OutlinedTextField(fijo, { fijo = it; error = null }, label = { Text("Fijo opcional (+56)") },
+                    singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !procesando, onClick = { onGuardar(celular, fijo) { error = it } }) {
+                Text("Guardar contacto")
+            }
+        },
+        dismissButton = { TextButton(enabled = !procesando, onClick = onCerrar) { Text("Cancelar") } }
+    )
 }

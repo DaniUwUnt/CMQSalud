@@ -206,7 +206,6 @@ fun AppNavigation(
                     nombreUsuario = usuario.nombre,
                     fotoPerfil = foto,
                     rol = rolDocumental ?: usuario.rol,
-                    onCerrarSesion = { confirmarSalida = true },
                     onAbrirDocumentos = { irPestana(Routes.DOCUMENTOS) },
                     onAbrirSolicitudes = { navController.navigate(Routes.SEGUIMIENTO) },
                     avisosNuevos = nuevos,
@@ -228,12 +227,11 @@ fun AppNavigation(
                     enLinea = enLinea,
                     estadoConexion = estadoMesa,
                     onNuevoDocumento = if (cargaPermitida) ({ irPestana(Routes.REGISTRO) }) else null,
-                    onCerrarSesion = { confirmarSalida = true },
                     onVerDetalle = { id -> navController.navigate(Routes.detalle(id)) }
                 )
             }
             composable(Routes.PERFIL) {
-                PerfilScreen(viewModel = authViewModel, onVolver = { irPestana(Routes.HOME) },
+                PerfilScreen(viewModel = authViewModel,
                     onCerrarSesion = { confirmarSalida = true },
                     onActivarBiometria = onActivarBiometria,
                     notificacionesActivas = avisosActivos,
