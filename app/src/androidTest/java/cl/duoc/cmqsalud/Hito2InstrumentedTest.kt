@@ -303,7 +303,9 @@ class Hito2InstrumentedTest {
         assertFalse(repo.borrarDefinitivamente(id))
         assertTrue(dao.buscarExpirados(PapeleraRetencion.venceEn(requireNotNull(papelera.documento.deletedAt))).isEmpty())
         assertTrue(repo.restaurar(id))
-        assertEquals(rectificado, dao.buscarPorId(id))
+        val restaurado = requireNotNull(dao.buscarPorId(id))
+        assertTrue(restaurado.fechaModificacion > papelera.documento.fechaModificacion)
+        assertEquals(rectificado, restaurado.copy(fechaModificacion = rectificado.fechaModificacion))
         assertEquals(ReglasRevision.APROBADO, dao.buscarCambio(pendiente.id)?.estado)
         assertTrue(repo.observarHistorial(id).first().map { it.accion }
             .containsAll(listOf("ELIMINACIÓN", "RESTAURACIÓN")))
@@ -341,8 +343,11 @@ class Hito2InstrumentedTest {
 
         ingresar(auth, RRHH)
         repo.eliminar(rechazado)
+        val retirado = requireNotNull(dao.buscarPorId(id))
         assertTrue(repo.restaurar(id))
-        assertEquals(rechazado, dao.buscarPorId(id))
+        val restaurado = requireNotNull(dao.buscarPorId(id))
+        assertTrue(restaurado.fechaModificacion > retirado.fechaModificacion)
+        assertEquals(rechazado, restaurado.copy(fechaModificacion = rechazado.fechaModificacion))
     }
 
     @Test
