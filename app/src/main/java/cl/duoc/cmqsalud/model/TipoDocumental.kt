@@ -7,7 +7,14 @@ enum class TipoDocumental(val nombre: String, val sensible: Boolean = false) {
     CERTIFICADO("Certificado"),
     PERMISO("Permiso"),
     LICENCIA_MEDICA("Licencia médica", sensible = true),
-    ANTECEDENTE_SENSIBLE("Antecedente personal sensible", sensible = true)
+    ANTECEDENTE_SENSIBLE("Antecedente personal sensible", sensible = true);
+
+    companion object {
+        val registrables = entries.filter { it != ANTECEDENTE_SENSIBLE }
+
+        fun esSensible(tipo: String, marcado: Boolean = false): Boolean =
+            marcado || (entries.firstOrNull { it.nombre == tipo }?.sensible ?: true)
+    }
 }
 
 data class OpcionTipoDocumental(

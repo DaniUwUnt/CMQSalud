@@ -1,4 +1,4 @@
-# CMQ Salud 1.12.3-ev3
+# CMQ Salud 1.12.4-ev3
 
 ## Cuentas y alcance de la evaluación
 
@@ -22,6 +22,7 @@ IT3 pide conectar una función real de la app a un endpoint GET y mostrar carga,
 12. Desde **Inicio → Seguimiento y avisos → Plazos**, Jefatura ve los permisos pendientes. RR. HH. ve primero **Por vencer**, con los contratos aprobados que vencen hoy o dentro de los próximos 30 días. Debajo aparece **Vencidos**. La fecha se declara en el registro o se propone mediante una corrección. El filtro de fechas de **Plazos** se guarda aparte del historial.
 13. En **Nuevo**, el bloque **Antes de enviar** muestra los campos exigidos y el respaldo sugerido por tipo. La aplicación conserva en el dispositivo el borrador y sus adjuntos para cada cuenta y sala. Se elimina del borrador tras confirmar el registro o elegir **Descartar borrador**.
 14. Al registrar o corregir un anexo puedes vincular un contrato disponible del mismo funcionario. El detalle permite abrir el contrato o sus anexos autorizados. Al tocar un aviso documental, la aplicación abre el registro autorizado. Un registro que dejó de estar disponible lleva a Seguimiento.
+15. En **Nuevo**, las cuentas de Administrativo y RR. HH. con permiso pueden marcar **Antecedente personal sensible** después de elegir el tipo. Un certificado marcado conserva su tipo y aplica acceso restringido al documento, sus adjuntos y sus movimientos. Las licencias médicas tienen acceso restringido por su categoría. Los registros históricos de tipo Antecedente personal sensible conservan su protección.
 
 El acceso rápido requiere biometría fuerte compatible y ya configurada. Android verifica la huella u otra modalidad fuerte enrolada. La app usa una clave de Android Keystore que requiere esa comprobación para cada operación. Cualquier biometría fuerte inscrita en el dispositivo puede autorizarla, por lo que se ofrece con consentimiento para un equipo personal.
 

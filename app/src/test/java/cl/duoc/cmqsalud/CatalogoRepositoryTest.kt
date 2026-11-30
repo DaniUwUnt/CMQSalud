@@ -22,6 +22,7 @@ class CatalogoRepositoryTest {
         val entrada = CatalogoDto(listOf(
             TipoDocumentoDto("CERTIFICADO", " Constancia laboral ", true),
             TipoDocumentoDto("FUERA_DEL_MVP", "Otro", true),
+            TipoDocumentoDto("ANTECEDENTE_SENSIBLE", "Categoría de una versión anterior", true),
             TipoDocumentoDto("PERMISO", null, false),
             TipoDocumentoDto("certificado", "Repetido", true),
             null,

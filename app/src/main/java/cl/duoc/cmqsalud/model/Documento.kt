@@ -32,10 +32,13 @@ data class Documento(
     val adjuntos: List<AdjuntoDocumento> = emptyList(),
     val fechaLimite: Long? = null,
     val contratoId: Int? = null,
-    val operacionRegistro: String? = null
+    val operacionRegistro: String? = null,
+    @ColumnInfo(defaultValue = "0")
+    val antecedenteSensible: Boolean = false
 ) {
     @Ignore var soloEstado: Boolean = false
 
     fun archivos() = adjuntosCompatibles(adjuntos, adjuntoUri, adjuntoNombre)
     fun gestion() = GestionDocumento(fechaLimite, contratoId)
+    fun esSensible() = TipoDocumental.esSensible(tipo, antecedenteSensible)
 }

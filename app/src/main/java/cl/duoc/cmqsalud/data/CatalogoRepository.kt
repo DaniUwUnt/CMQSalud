@@ -23,7 +23,7 @@ sealed interface ResultadoCatalogo {
 
 internal fun opcionesDelCatalogo(respuesta: CatalogoDto): List<OpcionTipoDocumental> {
     val filas = requireNotNull(respuesta.tipos) { "La respuesta no contiene la lista de tipos." }
-    val tiposPorCodigo = TipoDocumental.entries.associateBy { it.name }
+    val tiposPorCodigo = TipoDocumental.registrables.associateBy { it.name }
     return filas.mapNotNull { fila ->
         val codigo = fila?.codigo?.trim()?.uppercase(Locale.ROOT)
         val tipo = tiposPorCodigo[codigo] ?: return@mapNotNull null
@@ -36,7 +36,7 @@ internal fun opcionesDelCatalogo(respuesta: CatalogoDto): List<OpcionTipoDocumen
 class CatalogoRepository(private val api: CatalogoApiService?) {
 
     fun catalogoLocal() = ResultadoCatalogo.Disponible(
-        TipoDocumental.entries.map { OpcionTipoDocumental(it) },
+        TipoDocumental.registrables.map { OpcionTipoDocumental(it) },
         OrigenCatalogo.LOCAL
     )
 

@@ -26,7 +26,8 @@ data class DocumentoFormUiState(
     val errores: DocumentoFormErrors = DocumentoFormErrors(),
     val guardando: Boolean = false,
     val guardadoExitoso: Boolean = false,
-    val errorGuardado: String? = null
+    val errorGuardado: String? = null,
+    val antecedenteSensible: Boolean = false
 ) {
     fun erroresRegistro() = DocumentoFormErrors(
         nombre = when {

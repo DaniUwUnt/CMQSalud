@@ -44,6 +44,7 @@ def misma_unidad(persona, titular):
 
 def acceso(persona, documento, titular):
     rol, tipo = persona["rol"], documento["tipo"]
+    sensible = tipo in SENSIBLES or documento.get("antecedenteSensible") is True
     if rol == "FUNCIONARIO":
         return "completo" if persona["id"] == documento["titularId"] else None
     if rol == "JEFATURA":
@@ -51,19 +52,20 @@ def acceso(persona, documento, titular):
             return None
         if tipo == LICENCIA:
             return "estado"
-        return "completo" if tipo not in SENSIBLES else None
-    autorizado = tipo not in SENSIBLES or persona["sensible"]
+        return None if sensible else "completo"
+    autorizado = not sensible or persona["sensible"]
     if autorizado and (rol == "RECURSOS_HUMANOS" or (rol == "ADMINISTRATIVO" and misma_unidad(persona, titular))):
         return "completo"
     return None
 
 
-def permite_cargar(persona, tipo):
+def permite_cargar(persona, tipo, antecedente_sensible=False):
     rol = persona["rol"]
     if rol == "FUNCIONARIO":
-        return tipo == PERMISO
+        return tipo == PERMISO and not antecedente_sensible
+    sensible = tipo in SENSIBLES or antecedente_sensible
     return rol in {"ADMINISTRATIVO", "RECURSOS_HUMANOS"} and (
-        tipo in TIPOS and (tipo not in SENSIBLES or persona["sensible"])
+        tipo in TIPOS and (not sensible or persona["sensible"])
     )
 
 
@@ -165,7 +167,7 @@ class DocumentosEnLinea:
         with self.equipo.conexion() as db:
             self.actor(db, auth)
 
-    def cargar(self, auth, datos):
+    def cargar(self, auth, datos, *, antecedente_sensible=False):
         try:
             operacion = str(UUID(texto(datos, "operacion", 36, 36)))
         except ValueError:
@@ -173,12 +175,16 @@ class DocumentosEnLinea:
         with self.equipo.conexion() as db:
             db.execute("BEGIN IMMEDIATE")
             actor = self.actor(db, auth)
-            repetida = db.execute("SELECT id FROM documentos_en_linea WHERE autor = ? AND operacion = ?",
+            tipo = texto(datos, "tipo", 1, 80)
+            asegurar(permite_cargar(actor, tipo, antecedente_sensible),
+                     "Tu rol no puede registrar ese tipo de documento con la clasificación solicitada.",
+                     HTTPStatus.FORBIDDEN)
+            repetida = db.execute("SELECT id, datos FROM documentos_en_linea WHERE autor = ? AND operacion = ?",
                                   (actor["id"], operacion)).fetchone()
             if repetida:
+                marcado = json.loads(repetida["datos"]).get("antecedenteSensible") is True
+                asegurar(marcado == antecedente_sensible, "La clasificación cambió. Confirma nuevamente el registro.")
                 return {"id": repetida["id"]}
-            tipo = texto(datos, "tipo", 1, 80)
-            asegurar(permite_cargar(actor, tipo), "Tu rol no puede registrar ese tipo de documento.", HTTPStatus.FORBIDDEN)
             titular = self.persona(db, texto(datos, "titularId", 36, 36), activa=True)
             asegurar(titular and puede_elegir(actor, titular), "Selecciona un titular dentro de tu ámbito.",
                      HTTPStatus.FORBIDDEN)
@@ -190,7 +196,8 @@ class DocumentosEnLinea:
             contenido.update(self.gestion(db, actor, titular["id"], tipo, datos))
             documento = dict(contenido, id=doc_id, tipo=tipo, titularId=titular["id"], funcionario=titular["nombre"],
                              creadoPorId=actor["id"], estado=PENDIENTE, fechaCarga=fecha, fechaModificacion=fecha,
-                             deletedAt=None, observacionRevision="", revisadoPor=None, fechaRevision=None)
+                             deletedAt=None, observacionRevision="", revisadoPor=None, fechaRevision=None,
+                             antecedenteSensible=antecedente_sensible)
             self.guardar(db, documento)
             self.evento(db, documento, actor, "CREACIÓN", "Documento enviado a revisión", fecha)
         self.publicar_cambio()
@@ -271,7 +278,7 @@ class DocumentosEnLinea:
             "SELECT id, datos FROM correcciones_en_linea WHERE documento = ? ORDER BY id DESC", (doc_id,))]
 
     def evento(self, db, doc, actor, accion, descripcion, fecha, motivo_retiro=None):
-        contexto = json.dumps({campo: doc.get(campo) for campo in ("tipo", "titularId", "creadoPorId")})
+        contexto = json.dumps({campo: doc.get(campo) for campo in ("tipo", "titularId", "creadoPorId", "antecedenteSensible")})
         db.execute("""
             INSERT INTO auditoria_en_linea(documento,titulo,autor,accion,descripcion,fecha,contexto,motivo_retiro)
             VALUES(?,?,?,?,?,?,?,?)

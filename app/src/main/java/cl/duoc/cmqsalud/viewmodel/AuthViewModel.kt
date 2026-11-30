@@ -195,7 +195,8 @@ class AuthViewModel(
                 502, 503, 530 -> "La sala de Equipo no responde. Pide al administrador verificar el servidor y su enlace."
                 else -> when (error) {
                     is IOException -> "No se pudo conectar con Equipo. Revisa que el servidor esté activo."
-                    is IllegalStateException -> error.message ?: "No se pudo confirmar tu cuenta con Equipo."
+                    is IllegalArgumentException, is IllegalStateException ->
+                        error.message ?: "No se pudo confirmar tu cuenta con Equipo."
                     else -> "No se pudo confirmar tu cuenta con el servidor de Equipo."
                 }
             }
@@ -217,7 +218,7 @@ class AuthViewModel(
                     )
                 }
                 if (cuentas.cuentas.isEmpty()) {
-                    "Crea una cuenta de prueba con un correo como usuario@cmq.test."
+                    "Esta sala pública admite cuentas de prueba. Configura la dirección HTTPS privada del equipo para publicar las cuentas que registraste."
                 } else {
                     val servicio = RetrofitCatalogo.crearEquipo(servidor)
                     val total = servicio.publicarCuentas("Bearer ${codigo.trim()}", cuentas).total

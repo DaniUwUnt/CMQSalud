@@ -266,7 +266,7 @@ fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrir
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Publica perfiles, permisos y verificadores de contraseña en ${java.net.URI(servidor).host}.")
                     if (ConfiguracionServidor.esSalaPublicaDePrueba(servidor)) {
-                        Text("La sala pública recibe solo perfiles con correos ficticios, como usuario@cmq.test.")
+                        Text("La sala pública admite correos de prueba, como usuario@cmq.test. Publica las cuentas que registraste en la sala privada del equipo.")
                     }
                     Text("Cada persona podrá ingresar con el correo y la contraseña de su cuenta publicada.")
                     OutlinedTextField(codigo, { codigo = it }, label = { Text("Código privado de administración") },

@@ -128,9 +128,11 @@ def crear_handler(
                         version = parse_qs(urlsplit(self.path).query).get("version", [""])[0]
                         datos = documentos.consultar(autorizacion, version[:60])
                         self.enviar(HTTPStatus.OK if datos is not None else HTTPStatus.NO_CONTENT, datos)
-                    case "POST", "/documentos":
+                    case "POST", ("/documentos" | "/documentos/sensibles"):
                         documentos.autorizar_carga_http(autorizacion)
-                        self.enviar(HTTPStatus.CREATED, documentos.cargar(autorizacion, self.leer_json(MAX_PUBLICACION)))
+                        datos = documentos.cargar(autorizacion, self.leer_json(MAX_PUBLICACION),
+                                                  antecedente_sensible=ruta == "/documentos/sensibles")
+                        self.enviar(HTTPStatus.CREATED, datos)
                     case "POST", _ if accion:
                         documentos.autorizar_carga_http(autorizacion)
                         documentos.actuar(autorizacion, int(accion.group(1)), self.leer_json(MAX_PUBLICACION))

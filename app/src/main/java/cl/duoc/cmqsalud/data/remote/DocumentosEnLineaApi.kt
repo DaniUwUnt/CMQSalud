@@ -52,6 +52,11 @@ interface DocumentosEnLineaApi {
     @POST("documentos")
     suspend fun guardar(@Header("Authorization") autorizacion: String, @Body registro: RegistroEnLinea): RegistroConfirmado
 
+    @POST("documentos/sensibles")
+    suspend fun guardarSensible(
+        @Header("Authorization") autorizacion: String, @Body registro: RegistroEnLinea
+    ): RegistroConfirmado
+
     @POST("documentos/{documento}/acciones")
     suspend fun ejecutar(
         @Header("Authorization") autorizacion: String, @Path("documento") documento: Int, @Body accion: AccionEnLinea

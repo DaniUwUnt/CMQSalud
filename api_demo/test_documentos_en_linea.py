@@ -189,3 +189,46 @@ class DocumentosEnLineaTest(unittest.TestCase):
         with self.assertRaises(ErrorEquipo) as solo_estado:
             self.mesa.descargar(self.jefe, reducido["id"], archivo)
         self.assertEqual(HTTPStatus.FORBIDDEN, solo_estado.exception.estado)
+
+    def test_certificado_marcado_conserva_tipo_y_restringe_archivo_y_movimientos(self):
+        lector, _ = self.unir("ADMINISTRATIVO", "Archivo autorizado", "Operaciones", sensibles=True)
+        rrhh_sin_permiso, _ = self.unir("RECURSOS_HUMANOS", "Recepción")
+        antes = self.mesa.consultar(lector)["version"]
+        datos = self.datos("Certificado")
+        pdf = b"%PDF-1.4\n% material ficticio"
+        datos["adjuntos"] = [{"nombre": "prueba.pdf", "datos": b64encode(pdf).decode()}]
+
+        with self.assertRaises(ErrorEquipo) as denegado:
+            self.mesa.cargar(self.carga, datos, antecedente_sensible=True)
+        self.assertEqual(HTTPStatus.FORBIDDEN, denegado.exception.estado)
+
+        with ThreadPoolExecutor(max_workers=1) as ejecutor:
+            espera = ejecutor.submit(self.mesa.consultar, lector, antes, 3)
+            registro = self.mesa.cargar(self.rrhh, datos, antecedente_sensible=True)
+            self.assertEqual(registro, self.mesa.cargar(self.rrhh, datos, antecedente_sensible=True))
+            cambio = espera.result(timeout=4)
+        ficha, = cambio["documentos"]
+        doc = ficha["documento"]
+        self.assertEqual("Certificado", doc["tipo"])
+        self.assertTrue(doc["antecedenteSensible"])
+        self.assertEqual(registro["id"], doc["id"])
+
+        with self.assertRaises(ErrorEquipo) as clasificacion_distinta:
+            self.mesa.cargar(self.rrhh, datos)
+        self.assertEqual(HTTPStatus.CONFLICT, clasificacion_distinta.exception.estado)
+        archivo = int(doc["adjuntos"][0]["uri"].rsplit("/", 1)[1])
+        self.assertEqual((pdf, "application/pdf"), self.mesa.descargar(lector, doc["id"], archivo))
+        self.assertEqual(doc["id"], self.doc(self.titular)["id"])
+        for actor in (self.carga, self.jefe, self.otro, rrhh_sin_permiso):
+            vista = self.mesa.consultar(actor)
+            self.assertEqual([], vista["documentos"])
+            self.assertEqual([], vista["historial"])
+            with self.assertRaises(ErrorEquipo) as sin_adjunto:
+                self.mesa.descargar(actor, doc["id"], archivo)
+            self.assertEqual(HTTPStatus.FORBIDDEN, sin_adjunto.exception.estado)
+
+        self.accion("retirar", motivo="Movido a papelera en el ensayo")
+        self.accion("borrar")
+        self.assertEqual("PURGA MANUAL", self.mesa.consultar(self.rrhh)["movimientos"][0]["accion"])
+        for actor in (self.carga, self.jefe, self.otro, rrhh_sin_permiso):
+            self.assertEqual([], self.mesa.consultar(actor)["movimientos"])

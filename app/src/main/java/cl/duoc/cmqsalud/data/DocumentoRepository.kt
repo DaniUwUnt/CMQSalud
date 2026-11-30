@@ -117,7 +117,8 @@ class DocumentoRepository(
         eventos.asSequence().mapNotNull { evento ->
             val tipo = evento.tipoDocumento ?: return@mapNotNull null
             if (!AlcanceDocumental.recibeMovimiento(
-                usuario, evento.accion, tipo, evento.titularId, evento.creadoPorId, auth.buscarTitular(evento.titularId)
+                usuario, evento.accion, tipo, evento.titularId, evento.creadoPorId, auth.buscarTitular(evento.titularId),
+                evento.antecedenteSensible
             )) return@mapNotNull null
             MovimientoDocumental(evento.id, evento.documentoId, evento.documentoNombre, tipo,
                 evento.accion, evento.fecha, evento.documentoId in activos)
@@ -220,8 +221,16 @@ class DocumentoRepository(
 
     override suspend fun guardar(documento: Documento, operacion: String?): Long = guardarConArchivos { copias ->
         val responsable = actor()
+        require(!documento.antecedenteSensible || AlcanceDocumental.puedeMarcarAntecedente(responsable)) {
+            "Tu cuenta requiere autorización para registrar antecedentes sensibles."
+        }
         if (operacion != null) {
-            dao.buscarRegistroRepetido(responsable.id, operacion)?.let { return@guardarConArchivos it.toLong() }
+            dao.buscarRegistroRepetido(responsable.id, operacion)?.let { repetido ->
+                check(repetido.antecedenteSensible == documento.antecedenteSensible) {
+                    "La clasificación cambió. Confirma nuevamente el registro."
+                }
+                return@guardarConArchivos repetido.id.toLong()
+            }
         }
         validarContenido(documento)
         require(documento.tipo in AlcanceDocumental.tiposDeCarga(responsable)) { "Tu perfil no puede cargar ese tipo documental." }
@@ -248,6 +257,9 @@ class DocumentoRepository(
         val anterior = dao.buscarPorId(documento.id) ?: return@guardarConArchivos false
         if (anterior.deletedAt != null) return@guardarConArchivos false
         check(AlcanceDocumental.puedeSolicitar(responsable, anterior, titular(anterior))) { "Tu perfil no puede solicitar esta corrección." }
+        require(anterior.antecedenteSensible == documento.antecedenteSensible) {
+            "La corrección conserva la clasificación de acceso del documento."
+        }
         check(anterior.fechaModificacion == documento.fechaModificacion) { "El documento cambió. Abre la versión vigente." }
         check(dao.cambioPendiente(anterior.id) == null) { "Ya existe una corrección en revisión." }
         val reenviada = reenvioDe?.let { id ->
@@ -413,7 +425,8 @@ class DocumentoRepository(
         dao.registrarEvento(EventoAuditoriaDocumento(
             documentoId = doc.id, documentoNombre = doc.nombre, actorCorreo = actor.correo,
             actorNombre = actor.nombre, accion = accion, descripcion = descripcion, fecha = fecha,
-            motivoRetiro = motivoRetiro, tipoDocumento = doc.tipo, titularId = doc.titularId, creadoPorId = doc.creadoPorId
+            motivoRetiro = motivoRetiro, tipoDocumento = doc.tipo, titularId = doc.titularId, creadoPorId = doc.creadoPorId,
+            antecedenteSensible = doc.antecedenteSensible
         ))
     }
 }

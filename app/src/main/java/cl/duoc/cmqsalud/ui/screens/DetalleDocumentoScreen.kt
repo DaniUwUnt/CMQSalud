@@ -137,6 +137,7 @@ fun DetalleDocumentoScreen(
                         Text("Funcionario: ${actual.funcionario}")
                         Text("Estado: ${actual.estado}")
                         if (!actual.soloEstado) {
+                            if (actual.esSensible()) Text("Acceso restringido", style = MaterialTheme.typography.labelLarge)
                             if (actual.revisadoPor != null) {
                                 Text("Revisado por: ${actual.revisadoPor}")
                                 actual.fechaRevision?.let { Text("Revisión: ${formatearFecha(it)}") }

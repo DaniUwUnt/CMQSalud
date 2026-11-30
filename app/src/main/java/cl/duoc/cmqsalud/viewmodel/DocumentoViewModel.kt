@@ -12,6 +12,7 @@ import cl.duoc.cmqsalud.model.CambioDocumento
 import cl.duoc.cmqsalud.model.DocumentoFormUiState
 import cl.duoc.cmqsalud.model.GestionDocumento
 import cl.duoc.cmqsalud.model.ReglasRevision
+import cl.duoc.cmqsalud.model.TipoDocumental
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -86,6 +87,9 @@ class DocumentoViewModel(private val repository: FuenteDocumental) : ViewModel()
 
     fun onContratoChange(id: Int?) = modificarFormulario { it.copy(contratoId = id, errorGuardado = null) }
 
+    fun onAntecedenteSensibleChange(marcado: Boolean) =
+        modificarFormulario { it.copy(antecedenteSensible = marcado, errorGuardado = null) }
+
     fun agregarAdjuntos(adjuntos: List<AdjuntoDocumento>) = modificarFormulario {
         it.copy(adjuntos = (it.adjuntos + adjuntos).distinctBy(AdjuntoDocumento::uri),
             guardadoExitoso = false, errorGuardado = null)
@@ -103,7 +107,11 @@ class DocumentoViewModel(private val repository: FuenteDocumental) : ViewModel()
         claveBorrador = clave
         val borrador = almacen.leer(clave)
         operacionBorrador = borrador?.operacion
-        _formState.value = borrador?.formulario ?: camposIniciales()
+        _formState.value = borrador?.formulario?.let {
+            if (it.tipo == TipoDocumental.ANTECEDENTE_SENSIBLE.nombre) {
+                it.copy(tipo = "", antecedenteSensible = true)
+            } else it
+        } ?: camposIniciales()
     }
 
     fun descartarBorrador() {
@@ -137,7 +145,8 @@ class DocumentoViewModel(private val repository: FuenteDocumental) : ViewModel()
             estado = documento.estado,
             adjuntos = propuesta?.archivos() ?: documento.archivos(),
             fechaLimite = if (propuesta != null) propuesta.fechaLimite else documento.fechaLimite,
-            contratoId = if (propuesta != null) propuesta.contratoId else documento.contratoId
+            contratoId = if (propuesta != null) propuesta.contratoId else documento.contratoId,
+            antecedenteSensible = documento.antecedenteSensible
         )
     }
 
@@ -171,7 +180,8 @@ class DocumentoViewModel(private val repository: FuenteDocumental) : ViewModel()
                     fechaCarga = actual.fechaOriginal ?: System.currentTimeMillis(),
                     fechaModificacion = actual.fechaVersion ?: 0,
                     titularId = actual.titularId,
-                    fechaLimite = actual.fechaLimite, contratoId = actual.contratoId
+                    fechaLimite = actual.fechaLimite, contratoId = actual.contratoId,
+                    antecedenteSensible = actual.antecedenteSensible
                 )
                 val idGuardado = if (actual.editarId == null) {
                     repository.guardar(documento, operacion).toInt()

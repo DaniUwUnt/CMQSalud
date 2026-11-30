@@ -24,11 +24,6 @@
       "codigo": "LICENCIA_MEDICA",
       "descripcion": "Registro de licencia con acceso restringido.",
       "activo": true
-    },
-    {
-      "codigo": "ANTECEDENTE_SENSIBLE",
-      "descripcion": "Antecedente personal con acceso restringido.",
-      "activo": true
     }
   ]
 }

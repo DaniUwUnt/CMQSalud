@@ -56,6 +56,30 @@ class Hito2InstrumentedTest {
     }
 
     @Test
+    fun marcaSensibleConservaElTipoYRestringeLaVistaLocal() = enMemoria { auth, db, archivos ->
+        crearCuentas(auth)
+        ingresar(auth, RRHH)
+        val repo = DocumentoRepository(db, auth, archivos)
+        val titular = auth.titularesDisponibles().single { it.correo == MARTA }
+        val registro = documento("Certificado con acceso restringido", "Certificado", titular.id)
+            .copy(antecedenteSensible = true)
+        val id = repo.guardar(registro).toInt()
+        val guardado = requireNotNull(repo.observarPorId(id).first())
+        assertEquals("Certificado", guardado.tipo)
+        assertTrue(guardado.antecedenteSensible)
+        assertTrue(repo.revisar(id, null, ReglasRevision.APROBADO, ""))
+
+        ingresar(auth, GESTION)
+        assertNull(repo.observarPorId(id).first())
+        assertTrue(repo.observarMovimientos().first().isEmpty())
+        val denegado = runCatching { repo.guardar(registro) }
+        assertTrue(denegado.exceptionOrNull() is IllegalArgumentException)
+
+        ingresar(auth, MARTA)
+        assertEquals(id, repo.observarPorId(id).first()?.id)
+    }
+
+    @Test
     fun adjuntosSeConservanEnVigenciaHistorialYPapelera() = enMemoria { auth, db, archivos ->
         crearCuentas(auth)
         ingresar(auth, RRHH)

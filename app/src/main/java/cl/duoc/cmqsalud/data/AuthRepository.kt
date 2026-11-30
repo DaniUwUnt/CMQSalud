@@ -516,8 +516,8 @@ class AuthRepository(context: Context) {
     }
 
     private fun comprobarCorreoParaSala(correo: String, origen: String) {
-        check(!ConfiguracionServidor.esSalaPublicaDePrueba(origen) || correoFicticio(correo)) {
-            "Usa un correo de prueba, como usuario@cmq.test, para entrar a esta sala."
+        require(!ConfiguracionServidor.esSalaPublicaDePrueba(origen) || correoFicticio(correo)) {
+            "Esta sala pública admite cuentas de prueba. Usa la dirección privada del equipo para entrar con el correo que registraste."
         }
     }
 

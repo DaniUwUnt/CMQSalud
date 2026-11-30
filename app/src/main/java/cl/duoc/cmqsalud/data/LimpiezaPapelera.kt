@@ -34,7 +34,8 @@ object LimpiezaPapelera {
                             actorNombre = "Sistema",
                             accion = "PURGA AUTOMÁTICA",
                             descripcion = "Eliminación definitiva tras 20 días en papelera",
-                            tipoDocumento = doc.tipo, titularId = doc.titularId, creadoPorId = doc.creadoPorId
+                            tipoDocumento = doc.tipo, titularId = doc.titularId, creadoPorId = doc.creadoPorId,
+                            antecedenteSensible = doc.antecedenteSensible
                         )
                     )
                 }

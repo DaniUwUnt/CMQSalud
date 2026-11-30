@@ -1,5 +1,6 @@
 package cl.duoc.cmqsalud.model
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -18,5 +19,7 @@ data class EventoAuditoriaDocumento(
     val motivoRetiro: String? = null,
     val tipoDocumento: String? = null,
     val titularId: String? = null,
-    val creadoPorId: String? = null
+    val creadoPorId: String? = null,
+    @ColumnInfo(defaultValue = "0")
+    val antecedenteSensible: Boolean = false
 )

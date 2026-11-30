@@ -131,9 +131,14 @@ class DocumentoEnLineaRepository(
         val idOperacion = operacion ?: cargaPendiente?.takeIf { it.first == clave }?.second ?: UUID.randomUUID().toString()
         cargaPendiente = clave to idOperacion
         val adjuntos = withContext(Dispatchers.IO) { ArchivosEnLinea.preparar(contexto, documento.archivos()) }
-        val confirmacion = enServidor {
-            api.guardar(autorizacion(), RegistroEnLinea(idOperacion, documento.titularId, documento.tipo,
-                documento.nombre, documento.descripcion, adjuntos, documento.gestion()))
+        val registro = RegistroEnLinea(idOperacion, documento.titularId, documento.tipo,
+            documento.nombre, documento.descripcion, adjuntos, documento.gestion())
+        val confirmacion = if (documento.antecedenteSensible) {
+            enServidor("Actualiza el servidor para registrar antecedentes sensibles.") {
+                api.guardarSensible(autorizacion(), registro)
+            }
+        } else {
+            enServidor { api.guardar(autorizacion(), registro) }
         }
         cargaPendiente = null
         return confirmacion.id.toLong()
@@ -182,7 +187,7 @@ class DocumentoEnLineaRepository(
 
     private suspend fun ejecutar(id: Int, accion: AccionEnLinea) = enServidor { api.ejecutar(autorizacion(), id, accion) }
 
-    private suspend fun <T> enServidor(pedir: suspend () -> T): T = try {
+    private suspend fun <T> enServidor(mensajeRutaAusente: String? = null, pedir: suspend () -> T): T = try {
         pedir()
     } catch (error: HttpException) {
         val explicacion = runCatching {
@@ -192,7 +197,8 @@ class DocumentoEnLineaRepository(
                 if (leidos > 0) JSONObject(String(texto, 0, leidos)).optString("mensaje").takeIf(String::isNotBlank) else null
             }
         }.getOrNull()
-        error(explicacion ?: "No se pudo completar la acción en Documentos.")
+        val rutaAusente = error.code() == 404 && (explicacion == null || explicacion == "Ruta no encontrada")
+        error(mensajeRutaAusente?.takeIf { rutaAusente } ?: explicacion ?: "No se pudo completar la acción en Documentos.")
     } catch (_: IOException) {
         error("Se perdió la conexión. Vuelve a intentar cuando el servidor esté disponible.")
     }
