@@ -1,6 +1,6 @@
 # CMQ Salud EA3 catálogo documental y pruebas
 
-Equipo 7 de DSY1105. En **Nuevo**, el formulario solicita al catálogo de prueba los tipos documentales y sus descripciones. La demostración parte de CMQ Salud 1.12.3.
+Equipo 7 de DSY1105. En **Nuevo**, el formulario solicita al catálogo de prueba los tipos documentales y sus descripciones. Esta guía se aplica a la entrega CMQ Salud 1.12.6-ev3.
 
 ## Qué solicita la app
 
@@ -41,7 +41,7 @@ La API entrega los metadatos del catálogo. El formulario muestra los tipos acti
 
    El navegador del computador puede consultar `http://127.0.0.1:8765/tipos-documento`. El emulador accede al mismo servicio mediante `http://10.0.2.2:8765/`. El puerto solo está abierto en la interfaz local del computador. [Documentación del emulador de Android](https://developer.android.com/studio/run/emulator-networking-address#networkaddressspace)
 
-3. Si el emulador tiene otra dirección guardada, elige **Emulador Android** en **Configurar servidor de Equipo**, disponible en la pantalla de ingreso. En una instalación nueva, usa **Configurar administración del piloto** y crea una cuenta de prueba. Desde su panel habilita una cuenta ficticia de **Recursos Humanos**. Entra con esa cuenta y pulsa **Nuevo**. Verás **Cargando tipos de documento** y después **Catálogo en línea**.
+3. Si el emulador tiene otra dirección guardada, elige **Emulador Android** en **Configurar servidor de Equipo**, disponible en la pantalla de ingreso. En una instalación nueva, usa **Configurar administración del piloto** y crea una cuenta de prueba. Desde su panel habilita una cuenta de ensayo de **Recursos Humanos**. Entra con esa cuenta y pulsa **Nuevo**. Verás **Cargando tipos de documento** y después **Catálogo en línea**.
 4. Para ver **Error**, detén el servidor con Ctrl+C y vuelve a levantarlo con `py -3 api_demo/servidor.py --escenario error`. Sal del formulario y vuelve a abrir **Nuevo**. El servicio devolverá HTTP 503 y la pantalla mostrará el mensaje de error y **Catálogo local disponible**.
 5. Vuelve al escenario normal y abre **Nuevo** otra vez para ver **Catálogo en línea**. Como ejercicio, cambia la descripción de **Certificado** en el JSON y vuelve a abrir el formulario para identificar el dato que vino del servicio. Restaura la descripción al terminar.
 

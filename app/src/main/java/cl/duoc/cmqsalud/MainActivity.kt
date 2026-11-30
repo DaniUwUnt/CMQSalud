@@ -67,7 +67,8 @@ class MainActivity : FragmentActivity() {
         setContent {
             CMQSaludTheme {
                 val documentoViewModel: DocumentoViewModel = viewModel(factory = docFactory)
-                CMQSaludApp(documentoViewModel, authViewModel, servidor, database.equipoDao(), aperturaAvisos) { clave ->
+                CMQSaludApp(documentoViewModel, authViewModel, authViewModel.configuracion,
+                    database.equipoDao(), aperturaAvisos) { clave ->
                     authViewModel.prepararBiometria(clave) { cipher, alta ->
                         val info = BiometricPrompt.PromptInfo.Builder()
                             .setTitle(if (alta) "Activar acceso biométrico" else "Ingresar a CMQ Salud")

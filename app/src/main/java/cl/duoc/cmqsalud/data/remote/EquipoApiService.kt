@@ -12,7 +12,13 @@ import retrofit2.http.POST
 import retrofit2.http.PUT
 
 data class InvitacionEquipo(val codigo: String, val foto: String?)
-data class IngresoEquipo(val correo: String, val clave: String, val conectar: Boolean = false, val foto: String? = null)
+data class IngresoEquipo(
+    val correo: String,
+    val clave: String,
+    val conectar: Boolean = false,
+    val foto: String? = null,
+    val invitacion: String? = null
+)
 data class CuentaPublicadaEquipo(
     val id: String?, val nombre: String?, val rol: RolDemo?, val unidad: String?, val cargo: String?
 )

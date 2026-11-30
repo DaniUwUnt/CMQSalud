@@ -21,11 +21,13 @@ class EquipoRepository(
     private val auth: AuthRepository,
     private val dao: EquipoDao,
     private val api: EquipoApiService?,
-    private val baseUrl: String
+    private val baseUrl: String,
+    private val configuracion: ConfiguracionServidor? = null
 ) {
     private val vinculos = VinculosEquipo(context)
     val servicioConfigurado = api != null
-    val accesoDirecto = ConfiguracionServidor.accesoDirecto(baseUrl) || auth.sesionActual()?.origenEquipo == baseUrl
+    val accesoDirecto = ConfiguracionServidor.accesoDirecto(baseUrl) ||
+        configuracion?.requierePase(baseUrl) == true || auth.sesionActual()?.origenEquipo == baseUrl
 
     private var perfilEnCache: Triple<String, Long, PerfilEquipoRemoto>? = null
 
@@ -50,7 +52,8 @@ class EquipoRepository(
 
     suspend fun conectar(id: String, clave: String): VinculoEquipo {
         require(clave.isNotBlank()) { "Confirma la contraseña de tu cuenta." }
-        return auth.conectarCuentaEquipo(id, baseUrl, requireNotNull(api), clave)
+        val invitacion = withContext(Dispatchers.IO) { configuracion?.paseSala(baseUrl)?.invitacion }
+        return auth.conectarCuentaEquipo(id, baseUrl, requireNotNull(api), clave, invitacion)
     }
 
     suspend fun unirse(id: String, codigo: String, clave: String): VinculoEquipo {

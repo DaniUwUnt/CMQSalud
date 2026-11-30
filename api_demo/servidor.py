@@ -5,6 +5,7 @@ import json
 import os
 import re
 import secrets
+import ssl
 import time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 from cuentas_equipo import CuentasEquipo
 from documentos import MAX_PUBLICACION
 from documentos_en_linea import DocumentosEnLinea
-from equipo import Equipo, ErrorEquipo
+from equipo import Equipo, ErrorEquipo, huella
 
 
 CATALOGO = Path(__file__).with_name("tipos-documento.json")
@@ -22,15 +23,25 @@ RUTA = "/tipos-documento"
 
 def crear_handler(
     demora: float, escenario: str, equipo=None, clave_administracion=None,
-    acceso_directo=False, solo_cuentas_ficticias=False
+    acceso_directo=False, solo_cuentas_ficticias=False, pase_sala=None
 ):
     documentos = DocumentosEnLinea(equipo) if equipo is not None else None
     cuentas = (
         CuentasEquipo(equipo, clave_administracion, acceso_directo, solo_cuentas_ficticias)
         if equipo is not None else None
     )
+    pase_esperado = huella(pase_sala) if pase_sala else None
 
     class CatalogoHandler(BaseHTTPRequestHandler):
+        def parse_request(self):
+            if not super().parse_request():
+                return False
+            if pase_esperado is None or secrets.compare_digest(huella(self.headers.get("X-CMQ-Pase", "")), pase_esperado):
+                return True
+            self.close_connection = True
+            self.enviar(HTTPStatus.UNAUTHORIZED, {"mensaje": "Configura la invitación de la sala."})
+            return False
+
         def do_GET(self):
             ruta = urlsplit(self.path).path
             if ruta == "/documentos" or ruta.startswith("/documentos/"):
@@ -165,6 +176,21 @@ def crear_handler(
     return CatalogoHandler
 
 
+class ServidorTls(ThreadingHTTPServer):
+    def __init__(self, direccion, handler, tls):
+        self.tls = tls
+        super().__init__(direccion, handler)
+
+    def process_request_thread(self, request, client_address):
+        request.settimeout(25)
+        try:
+            seguro = self.tls.wrap_socket(request, server_side=True)
+        except OSError:
+            self.close_request(request)
+            return
+        super().process_request_thread(seguro, client_address)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--demora", type=float, default=0.8, help="Demora de la respuesta en segundos.")
@@ -179,6 +205,9 @@ def main():
     parser.add_argument("--solo-cuentas-ficticias", action="store_true",
                         help="Limita la publicación a correos de prueba para una sala pública.")
     parser.add_argument("--puerto", type=int, default=8765, help="Puerto local. Usa 0 para elegir uno libre.")
+    parser.add_argument("--certificado-tls", type=Path, help="Certificado PEM de la sala privada.")
+    parser.add_argument("--clave-tls", type=Path, help="Clave privada PEM del certificado.")
+    parser.add_argument("--pase-sala-archivo", type=Path, help="Exige un pase para todas las solicitudes de la sala.")
     args = parser.parse_args()
     if not 0 <= args.demora <= 5:
         parser.error("La demora debe estar entre 0 y 5 segundos.")
@@ -201,11 +230,33 @@ def main():
             clave = os.environ.get("CMQ_CODIGO_ADMINISTRACION") or secrets.token_urlsafe(24)
     elif args.codigo_administracion_archivo is not None:
         parser.error("Usa --administrar-cuentas para habilitar la publicación de cuentas.")
+    tls = None
+    pase_sala = None
+    if args.pase_sala_archivo:
+        try:
+            pase_sala = args.pase_sala_archivo.read_text(encoding="ascii").strip()
+        except (OSError, UnicodeError):
+            parser.error("No se pudo leer el pase de la sala.")
+        if not re.fullmatch(r"[A-Za-z0-9_-]{43}", pase_sala):
+            parser.error("El pase debe ser un valor aleatorio de 32 bytes codificado en Base64 URL.")
+    if args.certificado_tls or args.clave_tls:
+        if not (args.certificado_tls and args.clave_tls and pase_sala):
+            parser.error("La sala HTTPS requiere certificado, clave TLS y archivo del pase.")
+        try:
+            tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            tls.minimum_version = ssl.TLSVersion.TLSv1_2
+            tls.load_cert_chain(args.certificado_tls, args.clave_tls)
+        except OSError:
+            parser.error("Revisa los archivos del certificado y la clave TLS.")
     habilitar = args.invitaciones or args.cupo or clave or args.acceso_directo or args.equipo_db.exists()
     equipo = Equipo(args.equipo_db) if habilitar else None
-    handler = crear_handler(args.demora, args.escenario, equipo, clave, args.acceso_directo, args.solo_cuentas_ficticias)
-    with ThreadingHTTPServer(("127.0.0.1", args.puerto), handler) as servidor:
-        print(f"GET http://127.0.0.1:{servidor.server_port}{RUTA} · escenario {args.escenario}", flush=True)
+    handler = crear_handler(args.demora, args.escenario, equipo, clave, args.acceso_directo,
+                            args.solo_cuentas_ficticias, pase_sala)
+    direccion = ("127.0.0.1", args.puerto)
+    servidor = ServidorTls(direccion, handler, tls) if tls else ThreadingHTTPServer(direccion, handler)
+    with servidor:
+        protocolo = "https" if tls else "http"
+        print(f"GET {protocolo}://127.0.0.1:{servidor.server_port}{RUTA} · escenario {args.escenario}", flush=True)
         if clave and args.codigo_administracion_archivo is None:
             print(f"Código privado de administración {clave}", flush=True)
         if equipo:

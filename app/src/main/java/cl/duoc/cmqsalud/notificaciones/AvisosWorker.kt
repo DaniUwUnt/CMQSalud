@@ -36,10 +36,10 @@ class AvisosWorker(context: Context, parametros: WorkerParameters) : CoroutineWo
         val avisos = AvisosAndroid(applicationContext)
         if (!avisos.activos(cuenta) || !avisos.permitidos()) return@coroutineScope Result.success()
         val configuracion = ConfiguracionServidor(applicationContext)
-        val servidor = configuracion.url.value
+        val servidor = configuracion.seleccion.value.url
         if (servidor.isBlank()) return@coroutineScope Result.success()
         val equipo = EquipoRepository(applicationContext, auth, CMQDatabase.getInstance(applicationContext).equipoDao(),
-            RetrofitCatalogo.crearEquipo(servidor), servidor)
+            RetrofitCatalogo.crearEquipo(servidor, configuracion), servidor, configuracion)
         val vinculo = equipo.leerVinculo(cuenta) ?: return@coroutineScope Result.success()
 
         fun puedePublicar() = !ciclo.value.isAtLeast(Lifecycle.State.STARTED) &&
@@ -53,7 +53,9 @@ class AvisosWorker(context: Context, parametros: WorkerParameters) : CoroutineWo
         }
         val documentos = async {
             consultar {
-                val fuente = DocumentoEnLineaRepository(applicationContext, RetrofitCatalogo.crearDocumentosEnLinea(servidor)) {
+                val fuente = DocumentoEnLineaRepository(
+                    applicationContext, RetrofitCatalogo.crearDocumentosEnLinea(servidor, configuracion)
+                ) {
                     equipo.autorizacionDocumental(cuenta, vinculo.id)
                 }
                 fuente.actualizarMesa()

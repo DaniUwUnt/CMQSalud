@@ -1,10 +1,18 @@
 # CMQ Salud
 
-## Experiencia de Aprendizaje 3
+## Entrega EV3 · 1.12.6-ev3
 
-La versión 1.9.3-ev3 permite entrar con solo la contraseña en una cuenta recordada, guardar varios adjuntos por documento y ver fotos y roles en **Equipo**. La [guía de EV3](docs/EV3_USUARIOS_Y_EQUIPO.md) explica cómo probar el catálogo y el grupo desde Android.
+CMQ Salud es un piloto académico de gestión documental para el Área Salud. Incluye cuentas con cinco perfiles, documentos y adjuntos, revisión con historial, papelera, avisos y un chat de equipo. La sala de demostración conecta los teléfonos mediante una URL y una invitación por cuenta.
 
-La versión 1.9.1-ea3 consulta los tipos de documento de **Nuevo** mediante Retrofit y agrega pruebas JUnit al proyecto. Consulta [la integración, la demostración y el fallo de RUT corregido](docs/EA3_CATALOGO_Y_PRUEBAS.md).
+- [Guía de funciones, permisos y conexión de EV3](docs/EV3_USUARIOS_Y_EQUIPO.md).
+- [Demostración del GET del catálogo, JUnit y APK firmado](docs/EA3_CATALOGO_Y_PRUEBAS.md).
+
+Abre esta carpeta en Android Studio con JDK 17 o un JDK compatible de Android Studio y SDK 35. El proyecto incluye Gradle Wrapper. Android 8.0 (API 26) es la versión mínima admitida. Para ejecutar desde Windows:
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+py -3 -m unittest discover -s api_demo -v
+```
 
 ## Hito 2 de Vinculación con el Medio
 
