@@ -94,26 +94,29 @@ fun SeguimientoScreen(
         mutableStateOf(if (puedeVerPlazos) SeccionSeguimiento.REVISAR else SeccionSeguimiento.MOVIMIENTOS)
     }
     var busqueda by rememberSaveable { mutableStateOf("") }
-    var desdeDia by rememberSaveable { mutableStateOf<Long?>(null) }
-    var hastaDia by rememberSaveable { mutableStateOf<Long?>(null) }
+    var periodoHistorial by rememberSaveable { mutableStateOf<Pair<Long, Long>?>(null) }
+    var periodoPlazos by rememberSaveable { mutableStateOf<Pair<Long, Long>?>(null) }
     var elegirFechas by rememberSaveable { mutableStateOf(false) }
-    val desde = desdeDia?.let(LocalDate::ofEpochDay)
-    val hasta = hastaDia?.let(LocalDate::ofEpochDay)
+    val periodo = if (seccion == SeccionSeguimiento.PLAZOS) periodoPlazos else periodoHistorial
+    val desde = periodo?.first?.let(LocalDate::ofEpochDay)
+    val hasta = periodo?.second?.let(LocalDate::ofEpochDay)
     val filtro = remember(busqueda, desde, hasta) { FiltroSeguimiento(busqueda, desde, hasta) }
     val filtrando = busqueda.isNotBlank() || desde != null
     val lista = rememberLazyListState()
     val ambito = rememberCoroutineScope()
     val foco = LocalFocusManager.current
     fun volverAlInicioDeLista() { ambito.launch { lista.scrollToItem(0) } }
+    fun actualizarPeriodo(nuevo: Pair<Long, Long>?) {
+        if (seccion == SeccionSeguimiento.PLAZOS) periodoPlazos = nuevo else periodoHistorial = nuevo
+        volverAlInicioDeLista()
+    }
 
     LaunchedEffect(cuenta) { authViewModel.marcarAvisosVistos() }
 
     if (elegirFechas) {
         ElegirFechasSeguimiento(desde, hasta, onCerrar = { elegirFechas = false }) { inicio, fin ->
-            desdeDia = inicio.toEpochDay()
-            hastaDia = fin.toEpochDay()
+            actualizarPeriodo(inicio.toEpochDay() to fin.toEpochDay())
             elegirFechas = false
-            volverAlInicioDeLista()
         }
         return
     }
@@ -165,11 +168,7 @@ fun SeguimientoScreen(
                     val rango = if (hasta == null || desde == hasta) desde.format(formato)
                     else "${desde.format(formato)} – ${hasta.format(formato)}"
                     Text(rango, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                    TextButton(onClick = {
-                        desdeDia = null
-                        hastaDia = null
-                        volverAlInicioDeLista()
-                    }) { Text("Quitar fechas") }
+                    TextButton(onClick = { actualizarPeriodo(null) }) { Text("Quitar fechas") }
                 }
             }
 
@@ -236,8 +235,8 @@ fun SeguimientoScreen(
                             RolDemo.JEFATURA -> disponibles.filter {
                                 it.tipo == GestionDocumento.PERMISO && it.estado == ReglasRevision.PENDIENTE &&
                                     documentos.puedeRevisar(it)
-                            }
-                            RolDemo.RECURSOS_HUMANOS -> disponibles.filter { GestionDocumento.contratoEnPlazos(it, hoy) }
+                            }.sortedWith(compareBy({ it.fechaLimite ?: Long.MAX_VALUE }, { it.fechaCarga }))
+                            RolDemo.RECURSOS_HUMANOS -> GestionDocumento.contratosEnPlazos(disponibles, hoy)
                             else -> emptyList()
                         }
                         val visibles = candidatos.filter {
@@ -245,16 +244,26 @@ fun SeguimientoScreen(
                                 LocalDate.ofEpochDay(dia).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
                             } ?: it.fechaCarga
                             filtro.coincideNombre(it.nombre, it.funcionario) && filtro.coincideFecha(fechaPlazo)
-                        }.sortedWith(compareBy({ it.fechaLimite ?: Long.MAX_VALUE }, { it.fechaCarga }))
+                        }
                         if (rol == RolDemo.RECURSOS_HUMANOS) item {
-                            Text("Contratos vencidos o con vencimiento en 30 días",
+                            Text("Contratos aprobados",
                                 style = MaterialTheme.typography.labelLarge)
                         }
                         if (visibles.isEmpty()) item { Text(vacio) }
-                        items(visibles, key = { "plazo_${it.id}" }) { documento ->
-                            RegistroSeguimiento(documento.nombre,
-                                "${documento.tipo} · ${GestionDocumento.estadoPlazo(documento.fechaLimite, hoy)}",
-                                documento.funcionario, abrir = { onDocumento(documento.id) })
+                        val grupos = visibles.groupBy { documento ->
+                            when {
+                                rol != RolDemo.RECURSOS_HUMANOS -> null
+                                (documento.fechaLimite ?: hoy) < hoy -> "Vencidos"
+                                else -> "Por vencer · Próximos ${GestionDocumento.DIAS_AVISO_CONTRATO} días"
+                            }
+                        }
+                        grupos.forEach { (grupo, registros) ->
+                            if (grupo != null) item { Text(grupo, style = MaterialTheme.typography.titleMedium) }
+                            items(registros, key = { "plazo_${it.id}" }) { documento ->
+                                RegistroSeguimiento(documento.nombre,
+                                    "${documento.tipo} · ${GestionDocumento.estadoPlazo(documento.fechaLimite, hoy)}",
+                                    documento.funcionario, abrir = { onDocumento(documento.id) })
+                            }
                         }
                     }
                 }

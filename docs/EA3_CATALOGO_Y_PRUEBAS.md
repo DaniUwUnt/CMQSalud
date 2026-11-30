@@ -1,6 +1,6 @@
 # CMQ Salud EA3 catálogo documental y pruebas
 
-Equipo 7 de DSY1105. En **Nuevo**, el formulario solicita al catálogo de prueba los tipos documentales y sus descripciones. La demostración parte de CMQ Salud 1.12.2.
+Equipo 7 de DSY1105. En **Nuevo**, el formulario solicita al catálogo de prueba los tipos documentales y sus descripciones. La demostración parte de CMQ Salud 1.12.3.
 
 ## Qué solicita la app
 
