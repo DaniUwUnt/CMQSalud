@@ -154,6 +154,20 @@ class EquipoTest(unittest.TestCase):
         with self.equipo.conexion() as db:
             self.assertEqual(0, db.execute("SELECT COUNT(*) FROM invitaciones").fetchone()[0])
 
+    def test_publicacion_en_sala_ficticia_rechaza_el_lote_mixto(self):
+        sala = CuentasEquipo(self.equipo, ADMINISTRACION.removeprefix("Bearer "),
+                             acceso_directo=True, solo_cuentas_ficticias=True)
+        ficticia = cuenta_prueba("Titular de prueba")
+        externa = dict(cuenta_prueba("Cuenta de otro entorno"), correo="titular@cmq.test.dominio.cl")
+        with self.assertRaises(ErrorEquipo) as rechazo:
+            sala.publicar(ADMINISTRACION, {"cuentas": [ficticia, externa]})
+        self.assertEqual(HTTPStatus.UNPROCESSABLE_ENTITY, rechazo.exception.estado)
+        with self.equipo.conexion() as db:
+            self.assertEqual(0, db.execute("SELECT COUNT(*) FROM cuentas_equipo").fetchone()[0])
+        self.assertEqual({"total": 1}, sala.publicar(ADMINISTRACION, {"cuentas": [ficticia]}))
+        ingreso = sala.iniciar_sesion({"correo": ficticia["correo"], "clave": CLAVE, "conectar": True})
+        self.assertEqual(ficticia["id"], ingreso["cuenta"]["id"])
+
     def test_presencia_vence_y_aviso_de_salida_es_inmediato(self):
         codigo, = self.equipo.invitar(1)
         persona = self.integrar(codigo, "Demo Uno")

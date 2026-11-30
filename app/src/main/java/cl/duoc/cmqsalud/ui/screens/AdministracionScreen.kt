@@ -49,6 +49,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import cl.duoc.cmqsalud.data.ConfiguracionServidor
 import cl.duoc.cmqsalud.data.CuentaAdministrable
 import cl.duoc.cmqsalud.data.DatosOficialesCuenta
 import androidx.compose.material3.Button
@@ -263,8 +264,11 @@ fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrir
             title = { Text("Publicar cuentas del piloto") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Envía las cuentas, permisos y verificadores de contraseña a ${java.net.URI(servidor).host}. Usa el dispositivo donde el administrador gestiona las cuentas ficticias del equipo.")
-                    Text("Usa el código privado que muestra el servidor. Las cuentas ya publicadas se reutilizan al iniciar sesión.")
+                    Text("Publica perfiles, permisos y verificadores de contraseña en ${java.net.URI(servidor).host}.")
+                    if (ConfiguracionServidor.esSalaPublicaDePrueba(servidor)) {
+                        Text("La sala pública recibe solo perfiles con correos ficticios, como usuario@cmq.test.")
+                    }
+                    Text("Cada persona podrá ingresar con el correo y la contraseña de su cuenta publicada.")
                     OutlinedTextField(codigo, { codigo = it }, label = { Text("Código privado de administración") },
                         singleLine = true, visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))

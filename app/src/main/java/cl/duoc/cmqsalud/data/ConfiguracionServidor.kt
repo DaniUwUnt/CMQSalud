@@ -24,6 +24,9 @@ class ConfiguracionServidor(context: Context) {
         val salaPreparada = normalizarUrlServidor(BuildConfig.SALA_EQUIPO_URL, BuildConfig.DEBUG).orEmpty()
 
         fun accesoDirecto(url: String) = salaPreparada.isNotBlank() && url == salaPreparada
+
+        fun esSalaPublicaDePrueba(url: String): Boolean =
+            url.toHttpUrlOrNull()?.host?.trimEnd('.')?.endsWith(".trycloudflare.com") == true
     }
 
     private val preferencias = context.getSharedPreferences("cmq_servidor_piloto", Context.MODE_PRIVATE)

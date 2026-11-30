@@ -13,6 +13,13 @@ from equipo import ErrorEquipo, ROLES, foto_perfil, huella, texto
 
 
 VIGENCIA_SESION = 15 * 60
+DOMINIOS_DE_PRUEBA = {"example.com", "example.net", "example.org"}
+
+
+def correo_de_prueba(correo):
+    usuario, _, dominio = correo.rpartition("@")
+    return bool(usuario and "@" not in usuario and
+                (dominio in DOMINIOS_DE_PRUEBA or dominio.endswith((".test", ".example", ".invalid"))))
 
 
 def verificar_bytes(datos, campo, longitud):
@@ -47,10 +54,11 @@ def leer_cuenta(datos):
 
 
 class CuentasEquipo:
-    def __init__(self, equipo, clave_administracion=None, acceso_directo=False):
+    def __init__(self, equipo, clave_administracion=None, acceso_directo=False, solo_cuentas_ficticias=False):
         self.equipo = equipo
         self.administracion = huella(clave_administracion) if clave_administracion else None
         self.acceso_directo = acceso_directo
+        self.solo_cuentas_ficticias = solo_cuentas_ficticias
         with equipo.conexion() as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS cuentas_equipo (
@@ -90,6 +98,9 @@ class CuentasEquipo:
         if not isinstance(cuentas, list) or not 1 <= len(cuentas) <= 100:
             raise ErrorEquipo(HTTPStatus.BAD_REQUEST, "Selecciona entre 1 y 100 cuentas del piloto.")
         registros = [leer_cuenta(cuenta) for cuenta in cuentas]
+        if self.solo_cuentas_ficticias and any(not correo_de_prueba(correo) for _, correo, *_ in registros):
+            raise ErrorEquipo(HTTPStatus.UNPROCESSABLE_ENTITY,
+                              "La sala pública admite correos de prueba, como usuario@cmq.test.")
         if any(len({r[campo] for r in registros}) != len(registros) for campo in (0, 1)):
             raise ErrorEquipo(HTTPStatus.BAD_REQUEST, "Hay cuentas o correos repetidos.")
         try:
@@ -132,6 +143,8 @@ class CuentasEquipo:
             raise ErrorEquipo(HTTPStatus.BAD_REQUEST, "Ingresa la contraseña de tu cuenta.")
         no_autorizada = ErrorEquipo(HTTPStatus.UNAUTHORIZED,
                                     "La sala no pudo confirmar tu cuenta. Revisa la contraseña o consulta al administrador.")
+        if self.solo_cuentas_ficticias and not correo_de_prueba(correo):
+            raise no_autorizada
         with self.equipo.conexion() as db:
             db.execute("BEGIN IMMEDIATE")
             cuenta = db.execute("SELECT * FROM cuentas_equipo WHERE correo = ? AND habilitada = 1", (correo,)).fetchone()

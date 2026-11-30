@@ -510,6 +510,17 @@ class Hito2InstrumentedTest {
     }
 
     @Test
+    fun publicacionDePruebaIncluyeSoloCuentasFicticias() = enMemoria { auth, _, _ ->
+        val admin = "soporte@cmq.test.dominio.cl"
+        assertNull(auth.registrar(datos(1, "Soporte", admin, RolDemo.ADMINISTRADOR, ""), CLAVE, configurar = true))
+        assertNull(auth.registrar(datos(2, "Titular", MARTA, RolDemo.FUNCIONARIO, "Unidad de prueba"), CLAVE))
+
+        val publica = auth.cuentasParaEquipo(admin, soloCuentasFicticias = true)
+        assertEquals(listOf(MARTA), publica.cuentas.map { it.correo })
+        assertEquals(setOf(admin, MARTA), auth.cuentasParaEquipo(admin).cuentas.map { it.correo }.toSet())
+    }
+
+    @Test
     fun prepararEscenarioVideo() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("cmqDemo") == "si")
         val auth = AuthRepository(context)

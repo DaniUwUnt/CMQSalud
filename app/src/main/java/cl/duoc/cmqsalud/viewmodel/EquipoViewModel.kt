@@ -113,14 +113,20 @@ class EquipoViewModel(
     }
 
     val nombreDeCuenta get() = repositorio.nombreDeCuenta(usuarioId)
-    fun requiereConfirmacion() = accesoDirecto || repositorio.requiereConfirmacion(usuarioId)
+    fun requiereConfirmacionInvitacion() = repositorio.requiereConfirmacion(usuarioId)
 
-    fun unirse(codigo: String, clave: String, alUnirse: () -> Unit) = actuar {
+    fun conectar(clave: String, invitacion: String?, alConectar: () -> Unit) = actuar(
+        mensajeDenegado = when {
+            invitacion != null -> "La invitación no es válida, venció o se completaron sus cupos."
+            accesoDirecto -> "El servidor solicita una invitación. Pide al administrador revisar la sala."
+            else -> "El servidor solicita una invitación. Si tienes un código, toca «Tengo una invitación»."
+        }
+    ) {
         check(vinculo.value == null)
-        val nuevo = if (accesoDirecto) repositorio.conectar(usuarioId, clave)
-            else repositorio.unirse(usuarioId, codigo, clave)
+        val nuevo = if (invitacion == null) repositorio.conectar(usuarioId, clave)
+            else repositorio.unirse(usuarioId, invitacion, clave)
         registrarVinculo(nuevo)
-        alUnirse()
+        alConectar()
     }
 
     fun enviar(texto: String, respuesta: ReferenciaMensaje?, alEnviar: (String) -> Unit): Boolean {
@@ -200,7 +206,11 @@ class EquipoViewModel(
         vinculo.value = registro
     }
 
-    private fun actuar(alFallar: () -> Unit = {}, operacion: suspend () -> Unit): Boolean {
+    private fun actuar(
+        alFallar: () -> Unit = {},
+        mensajeDenegado: String = "Tu cuenta no tiene permiso para realizar esta acción.",
+        operacion: suspend () -> Unit
+    ): Boolean {
         if (_accion.value.ejecutando) return false
         _accion.value = EstadoAccionEquipo(ejecutando = true)
         viewModelScope.launch {
@@ -215,9 +225,9 @@ class EquipoViewModel(
                 _accion.value = EstadoAccionEquipo(error = when (error) {
                     is HttpException -> when (error.code()) {
                         401 -> "La sala no pudo confirmar tu cuenta. Revisa la contraseña o consulta al administrador."
-                        403 -> if (accesoDirecto) "La sala todavía requiere una invitación. Consulta al administrador."
-                            else "La invitación no es válida, venció o se completaron sus cupos."
+                        403 -> mensajeDenegado
                         404 -> "Conéctate a la versión del servidor que admite cuentas de Equipo."
+                        502, 503, 530 -> "La sala de Equipo no responde. Pide al administrador verificar el servidor y su enlace."
                         429 -> "Espera un minuto antes de volver a intentar."
                         else -> "No se pudo completar la operación (HTTP ${error.code()})."
                     }

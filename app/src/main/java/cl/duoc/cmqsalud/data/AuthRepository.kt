@@ -88,6 +88,7 @@ class AuthRepository(context: Context) {
     companion object {
         const val ERROR_CELULAR_DUPLICADO = "Este número de celular ya está registrado en otra cuenta."
         const val ERROR_FIJO_DUPLICADO = "Este número de teléfono fijo ya está registrado en otra cuenta."
+        private val DOMINIOS_DE_PRUEBA = setOf("example.com", "example.net", "example.org")
     }
 
     private val preferences = context.applicationContext.getSharedPreferences(
@@ -413,6 +414,7 @@ class AuthRepository(context: Context) {
         id: String, origen: String, api: EquipoApiService, clave: String
     ): String {
         val usuario = checkNotNull(sesionActual()?.takeIf { it.id == id })
+        comprobarCorreoParaSala(usuario.correo, origen)
         val comprobacion = api.iniciarSesion(IngresoEquipo(usuario.correo, clave))
         val token = checkNotNull(comprobacion.token)
         check(token.isNotBlank() && comprobacion.segundos > 0)
@@ -430,6 +432,7 @@ class AuthRepository(context: Context) {
     ): VinculoEquipo {
         val usuario = checkNotNull(sesionActual()?.takeIf { it.id == id })
         check(usuario.origenEquipo == null || usuario.origenEquipo == origen)
+        comprobarCorreoParaSala(usuario.correo, origen)
         val foto = withContext(Dispatchers.IO) { avatarEquipo(id, id) }
         val comprobacion = api.iniciarSesion(IngresoEquipo(usuario.correo, clave, conectar = true, foto = foto))
         val vinculo = requireNotNull(comprobacion.vinculo) { "Esta sala todavía requiere invitación." }
@@ -445,6 +448,7 @@ class AuthRepository(context: Context) {
 
     internal suspend fun iniciarSesionCuentaPublicada(correo: String, origen: String, api: EquipoApiService, clave: String) {
         val email = normalizar(correo)
+        comprobarCorreoParaSala(email, origen)
         val resultado = api.iniciarSesion(IngresoEquipo(email, clave, conectar = true))
         val cuenta = checkNotNull(resultado.cuenta) { "El servidor debe actualizarse para reconocer tu cuenta en este celular." }
         val vinculo = checkNotNull(resultado.vinculo)
@@ -488,9 +492,12 @@ class AuthRepository(context: Context) {
     }
 
     @Synchronized
-    internal fun cuentasParaEquipo(solicitante: String): CuentasParaEquipo {
+    internal fun cuentasParaEquipo(solicitante: String, soloCuentasFicticias: Boolean = false): CuentasParaEquipo {
         require(esAdministradorActivo(solicitante)) { "Solo el administrador puede publicar cuentas en Equipo." }
-        return CuentasParaEquipo(elementos(cargarCuentas()).map { cuenta ->
+        val cuentas = elementos(cargarCuentas()).filter { cuenta ->
+            !soloCuentasFicticias || correoFicticio(cuenta.getString("correo"))
+        }
+        return CuentasParaEquipo(cuentas.map { cuenta ->
             val usuario = usuarioDe(cuenta)
             CuentaParaEquipo(
                 usuario.id, usuario.correo, usuario.nombre, usuario.cargo, usuario.rol.name,
@@ -498,6 +505,20 @@ class AuthRepository(context: Context) {
                 cuenta.getString("salt"), cuenta.getString("claveHash")
             )
         })
+    }
+
+    private fun correoFicticio(correo: String): Boolean {
+        val usuario = correo.substringBeforeLast('@', "")
+        if (usuario.isBlank() || '@' in usuario) return false
+        val dominio = correo.substringAfterLast('@', "").lowercase(Locale.ROOT)
+        return dominio in DOMINIOS_DE_PRUEBA ||
+            dominio.endsWith(".test") || dominio.endsWith(".example") || dominio.endsWith(".invalid")
+    }
+
+    private fun comprobarCorreoParaSala(correo: String, origen: String) {
+        check(!ConfiguracionServidor.esSalaPublicaDePrueba(origen) || correoFicticio(correo)) {
+            "Usa un correo de prueba, como usuario@cmq.test, para entrar a esta sala."
+        }
     }
 
     @Synchronized

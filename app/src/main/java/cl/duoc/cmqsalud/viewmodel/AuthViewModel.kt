@@ -192,6 +192,7 @@ class AuthViewModel(
                 403 -> "La sala todavía requiere una invitación. Pide al administrador revisar su configuración."
                 404 -> "El servidor configurado todavía no admite el ingreso con Equipo."
                 429 -> "Espera un minuto antes de volver a intentar."
+                502, 503, 530 -> "La sala de Equipo no responde. Pide al administrador verificar el servidor y su enlace."
                 else -> when (error) {
                     is IOException -> "No se pudo conectar con Equipo. Revisa que el servidor esté activo."
                     is IllegalStateException -> error.message ?: "No se pudo confirmar tu cuenta con Equipo."
@@ -209,11 +210,20 @@ class AuthViewModel(
         _administracion.update { it.copy(procesando = true, mensaje = null) }
         viewModelScope.launch {
             val mensaje = try {
-                val cuentas = withContext(Dispatchers.IO) { repository.cuentasParaEquipo(cuenta.correo) }
-                val servicio = RetrofitCatalogo.crearEquipo(servidor)
-                val total = servicio.publicarCuentas("Bearer ${codigo.trim()}", cuentas).total
-                alPublicar()
-                "Cuentas y permisos publicados en Equipo ($total)."
+                val cuentas = withContext(Dispatchers.IO) {
+                    repository.cuentasParaEquipo(
+                        cuenta.correo,
+                        soloCuentasFicticias = ConfiguracionServidor.esSalaPublicaDePrueba(servidor)
+                    )
+                }
+                if (cuentas.cuentas.isEmpty()) {
+                    "Crea una cuenta de prueba con un correo como usuario@cmq.test."
+                } else {
+                    val servicio = RetrofitCatalogo.crearEquipo(servidor)
+                    val total = servicio.publicarCuentas("Bearer ${codigo.trim()}", cuentas).total
+                    alPublicar()
+                    "Cuentas y permisos publicados en Equipo ($total)."
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -222,6 +232,8 @@ class AuthViewModel(
                     403 -> "El código privado de administración no corresponde a esta sala."
                     404 -> "El servidor configurado todavía no admite publicar cuentas."
                     409 -> "Un correo de este dispositivo ya pertenece a otra cuenta de la sala."
+                    422 -> "La sala pública admite correos de prueba, como usuario@cmq.test."
+                    502, 503, 530 -> "La sala de Equipo no responde. Verifica que el servidor y su enlace estén activos."
                     else -> if (error is IOException) "El servidor de Equipo no responde. Revisa la dirección antes de publicar."
                     else "No se pudieron actualizar las cuentas en Equipo."
                 }

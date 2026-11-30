@@ -20,9 +20,15 @@ CATALOGO = Path(__file__).with_name("tipos-documento.json")
 RUTA = "/tipos-documento"
 
 
-def crear_handler(demora: float, escenario: str, equipo=None, clave_administracion=None, acceso_directo=False):
+def crear_handler(
+    demora: float, escenario: str, equipo=None, clave_administracion=None,
+    acceso_directo=False, solo_cuentas_ficticias=False
+):
     documentos = DocumentosEnLinea(equipo) if equipo is not None else None
-    cuentas = CuentasEquipo(equipo, clave_administracion, acceso_directo) if equipo is not None else None
+    cuentas = (
+        CuentasEquipo(equipo, clave_administracion, acceso_directo, solo_cuentas_ficticias)
+        if equipo is not None else None
+    )
 
     class CatalogoHandler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -168,6 +174,8 @@ def main():
     parser.add_argument("--codigo-administracion-archivo", type=Path,
                         help="Lee el código privado de un archivo protegido y lo mantiene entre reinicios.")
     parser.add_argument("--acceso-directo", action="store_true", help="Permite entrar al grupo con una cuenta habilitada en la sala.")
+    parser.add_argument("--solo-cuentas-ficticias", action="store_true",
+                        help="Limita la publicación a correos de prueba para una sala pública.")
     parser.add_argument("--puerto", type=int, default=8765, help="Puerto local. Usa 0 para elegir uno libre.")
     args = parser.parse_args()
     if not 0 <= args.demora <= 5:
@@ -193,7 +201,7 @@ def main():
         parser.error("Usa --administrar-cuentas para habilitar la publicación de cuentas.")
     habilitar = args.invitaciones or args.cupo or clave or args.acceso_directo or args.equipo_db.exists()
     equipo = Equipo(args.equipo_db) if habilitar else None
-    handler = crear_handler(args.demora, args.escenario, equipo, clave, args.acceso_directo)
+    handler = crear_handler(args.demora, args.escenario, equipo, clave, args.acceso_directo, args.solo_cuentas_ficticias)
     with ThreadingHTTPServer(("127.0.0.1", args.puerto), handler) as servidor:
         print(f"GET http://127.0.0.1:{servidor.server_port}{RUTA} · escenario {args.escenario}", flush=True)
         if clave and args.codigo_administracion_archivo is None:

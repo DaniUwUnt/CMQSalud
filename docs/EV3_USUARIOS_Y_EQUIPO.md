@@ -45,9 +45,11 @@ El acceso rápido requiere biometría fuerte compatible y ya configurada. Androi
 
 La APK preparada para una sala incluye su dirección. Cada participante elige **Iniciar sesión** con su correo y contraseña. Las cuentas habilitadas por el administrador funcionan también en una instalación nueva cuando se usa el servidor actualizado. Desde la pantalla de acceso se puede configurar otra dirección y elegir **Iniciar sesión con Equipo**. Los permisos de los documentos en línea se leen de la cuenta publicada.
 
-El administrador usa **Publicar cuentas en Equipo** cuando incorpora cuentas o cambia sus datos o permisos. En el modo de prueba, el servidor muestra el código privado de administración al iniciarse. La [instalación permanente](../despliegue/README.md) conserva un código privado en el host y lo reutiliza en cada reinicio. Las cuentas, los documentos y la papelera se conservan al reutilizar la base SQLite de la sala.
+El administrador puede usar **Entrar en modo local** para acceder al panel con la cuenta que administra ese dispositivo. Usa **Publicar cuentas en Equipo** cuando incorpora cuentas o cambia sus datos o permisos. En el modo de prueba, el servidor muestra el código privado de administración al iniciarse. La [instalación permanente](../despliegue/README.md) conserva un código privado en el host y lo reutiliza en cada reinicio. Las cuentas, los documentos y la papelera se conservan al reutilizar la base SQLite de la sala.
 
 Para preparar esa modalidad, inicia el servidor con `--administrar-cuentas --acceso-directo` y la base SQLite de la sala. Empaqueta la app con `-PcmqSalaEquipoUrl=<dirección HTTPS de la sala>`. El servidor valida la cuenta en **POST /equipo/sesiones** y emite el vínculo de acceso con su rol publicado. La APK preparada usa la dirección durante la vigencia del servidor y su enlace HTTPS.
+
+Para una sala pública de prueba, usa una base nueva y añade `--solo-cuentas-ficticias`. Crea los perfiles del piloto con datos inventados y correos como `funcionario@cmq.test`. Al usar un Quick Tunnel, la app limita el ingreso y la publicación a esos correos.
 
 ### Sala con invitación
 

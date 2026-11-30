@@ -61,6 +61,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -131,7 +132,7 @@ fun EquipoScreen(viewModel: EquipoViewModel, onConfigurarServidor: () -> Unit) {
     val miId = miembroId ?: viewModel.usuarioId
     var pestana by rememberSaveable { mutableStateOf(PestanaEquipo.CHAT) }
     val enChat = pestana == PestanaEquipo.CHAT
-    var invitar by remember { mutableStateOf(false) }
+    var mostrarIngreso by remember { mutableStateOf(false) }
     var salir by remember { mutableStateOf(false) }
     val texto = key(miId) { rememberTextFieldState() }
     var respuesta by remember(miId) { mutableStateOf<RespuestaEquipo?>(null) }
@@ -264,21 +265,23 @@ fun EquipoScreen(viewModel: EquipoViewModel, onConfigurarServidor: () -> Unit) {
                         Text(estado, style = MaterialTheme.typography.bodySmall)
                         if (compartido) {
                             TextButton(onClick = { viewModel.limpiarError(); salir = true }) { Text("Salir del grupo compartido") }
-                        } else if (viewModel.servicioConfigurado) {
-                            TextButton(onClick = { viewModel.limpiarError(); invitar = true }) {
-                                Text(if (viewModel.accesoDirecto) "Conectar mi cuenta" else "Unirse a grupo compartido")
-                            }
                         }
                         TextButton(onClick = onConfigurarServidor) { Text("Configurar servidor") }
                     }
                 }
+            }
+            if (!compartido && viewModel.servicioConfigurado && !tecladoVisible) {
+                OutlinedButton(
+                    onClick = { viewModel.limpiarError(); mostrarIngreso = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Conectar mi cuenta") }
             }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 PestanaEquipo.entries.forEach { opcion ->
                     FilterChip(selected = pestana == opcion, onClick = { pestana = opcion }, label = { Text(opcion.etiqueta) })
                 }
             }
-            if (!invitar && !salir) accion.error?.let {
+            if (!mostrarIngreso && !salir) accion.error?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
             if (grupo == null && !remoto.sinConexion) {
@@ -358,38 +361,47 @@ fun EquipoScreen(viewModel: EquipoViewModel, onConfigurarServidor: () -> Unit) {
         }
     }
 
-    if (invitar) {
+    if (mostrarIngreso) {
         var codigo by remember { mutableStateOf("") }
         var clave by remember { mutableStateOf("") }
-        val accesoDirecto = viewModel.accesoDirecto
-        val confirmarCuenta = viewModel.requiereConfirmacion()
+        var porInvitacion by remember { mutableStateOf(false) }
+        val confirmarCuenta = !porInvitacion || viewModel.requiereConfirmacionInvitacion()
         AlertDialog(
-            onDismissRequest = { if (!accion.ejecutando) { invitar = false; viewModel.limpiarError() } },
-            title = { Text(if (accesoDirecto) "Conectar con Equipo" else "Unirse al grupo de prueba") },
+            onDismissRequest = { if (!accion.ejecutando) { mostrarIngreso = false; viewModel.limpiarError() } },
+            title = { Text(if (porInvitacion) "Unirse con invitación" else "Conectar con Equipo") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Entrarás con la cuenta de ${viewModel.nombreDeCuenta}.")
-                    if (!accesoDirecto) OutlinedTextField(codigo, { codigo = it.take(64) },
-                        label = { Text("Código de invitación") }, singleLine = true)
+                    if (porInvitacion) {
+                        OutlinedTextField(codigo, { codigo = it.take(64) },
+                            enabled = !accion.ejecutando,
+                            label = { Text("Código de invitación") }, singleLine = true)
+                    }
                     if (confirmarCuenta) {
                         OutlinedTextField(clave, { clave = it },
+                            enabled = !accion.ejecutando,
                             label = { Text("Contraseña de tu cuenta") }, singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             visualTransformation = PasswordVisualTransformation())
-                        Text("Confirma tu cuenta en este servidor.", style = MaterialTheme.typography.bodySmall)
                     }
                     accion.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    if (!viewModel.accesoDirecto) {
+                        TextButton(enabled = !accion.ejecutando, onClick = {
+                            porInvitacion = !porInvitacion
+                            viewModel.limpiarError()
+                        }) { Text(if (porInvitacion) "Entrar con mi contraseña" else "Tengo una invitación") }
+                    }
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = !accion.ejecutando && (accesoDirecto || codigo.isNotBlank()) &&
+                    enabled = !accion.ejecutando && (!porInvitacion || codigo.isNotBlank()) &&
                         (!confirmarCuenta || clave.isNotBlank()),
-                    onClick = { viewModel.unirse(codigo, clave) { invitar = false } }
-                ) { Text(if (accesoDirecto) "Conectar" else "Unirme") }
+                    onClick = { viewModel.conectar(clave, codigo.takeIf { porInvitacion }) { mostrarIngreso = false } }
+                ) { Text(if (porInvitacion) "Unirme" else "Conectar") }
             },
             dismissButton = {
-                TextButton(enabled = !accion.ejecutando, onClick = { invitar = false; viewModel.limpiarError() }) { Text("Cancelar") }
+                TextButton(enabled = !accion.ejecutando, onClick = { mostrarIngreso = false; viewModel.limpiarError() }) { Text("Cancelar") }
             }
         )
     }
@@ -398,8 +410,7 @@ fun EquipoScreen(viewModel: EquipoViewModel, onConfigurarServidor: () -> Unit) {
             onDismissRequest = { if (!accion.ejecutando) salir = false },
             title = { Text("¿Salir del grupo compartido?") },
             text = {
-                Text(accion.error ?: if (viewModel.accesoDirecto) "Podrás volver con tu cuenta habilitada."
-                    else "Necesitarás otra invitación para volver a este grupo.")
+                Text(accion.error ?: "Puedes volver a conectarte desde Equipo.")
             },
             confirmButton = {
                 TextButton(enabled = !accion.ejecutando, onClick = { viewModel.salir { salir = false } }) {
