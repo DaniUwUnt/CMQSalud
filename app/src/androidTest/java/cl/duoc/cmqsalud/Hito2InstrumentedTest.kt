@@ -516,15 +516,14 @@ class Hito2InstrumentedTest {
                     override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
                 }).build()
             FrameworkSQLiteOpenHelperFactory().create(configuracion).use { it.writableDatabase }
-            val db = Room.databaseBuilder(context, CMQDatabase::class.java, nombre)
-                .addMigrations(CMQDatabase.MIGRATION_5_6, CMQDatabase.MIGRATION_6_7, CMQDatabase.MIGRATION_7_8,
-                    CMQDatabase.MIGRATION_8_9, CMQDatabase.MIGRATION_9_10, CMQDatabase.MIGRATION_10_11).build()
+            val db = CMQDatabase.abrir(context, nombre)
             try {
                     runBlocking {
                         val contrato = requireNotNull(db.documentoDao().buscarPorId(1))
                         assertEquals("Contrato anterior", contrato.nombre)
                         assertEquals(2L, contrato.fechaModificacion)
                         assertNull(contrato.titularId)
+                        assertFalse(contrato.antecedenteSensible)
                         assertEquals("Anexo histórico.pdf", contrato.archivos().single().nombre)
                         assertEquals(1, db.documentoDao().observarHistorial(1).first().size)
                         assertTrue(db.documentoDao().observarCambiosDocumento(1).first().isEmpty())
