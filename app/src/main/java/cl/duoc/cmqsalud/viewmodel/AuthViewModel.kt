@@ -61,12 +61,12 @@ enum class AccionAdmin { DESHABILITAR, REACTIVAR }
 
 class AuthViewModel(
     internal val repository: AuthRepository,
-    configuracion: ConfiguracionServidor
+    internal val configuracion: ConfiguracionServidor
 ) : ViewModel() {
-    val servidorEquipo = configuracion.url
+    val servidorEquipo = configuracion.seleccion
     private val _estado = MutableStateFlow(AuthUiState(
         usuario = repository.sesionInicial()?.takeIf { usuario ->
-            val origenCorrecto = usuario.origenEquipo == null || usuario.origenEquipo == servidorEquipo.value
+            val origenCorrecto = usuario.origenEquipo == null || usuario.origenEquipo == servidorEquipo.value.url
             if (!origenCorrecto) repository.cerrarSesion()
             origenCorrecto
         }, cuentaRapida = repository.cuentaRapida()
@@ -149,8 +149,8 @@ class AuthViewModel(
         viewModelScope.launch {
             val errorLocal = withContext(Dispatchers.Default) { autenticar() }
             val servidor = servidorEquipo.value
-            if (errorLocal == null && !conEquipo && ConfiguracionServidor.accesoDirecto(servidor)) {
-                withContext(Dispatchers.IO) { repository.entrarEnModoLocal(servidor) }
+            if (errorLocal == null && !conEquipo && servidor.ingresoConEquipo) {
+                withContext(Dispatchers.IO) { repository.entrarEnModoLocal(servidor.url) }
             }
             val error = when {
                 !conEquipo -> errorLocal
@@ -166,18 +166,19 @@ class AuthViewModel(
     }
 
     private suspend fun verificarIngresoEnEquipo(clave: String, correoPublicado: String? = null): String? {
-        val servidor = servidorEquipo.value
+        val servidor = servidorEquipo.value.url
         return try {
             require(servidor.isNotBlank()) { "Configura la dirección del servidor desde Equipo." }
-            val api = RetrofitCatalogo.crearEquipo(servidor)
+            val api = RetrofitCatalogo.crearEquipo(servidor, configuracion)
+            val invitacion = withContext(Dispatchers.IO) { configuracion.paseSala(servidor)?.invitacion }
             if (correoPublicado != null) {
-                repository.iniciarSesionCuentaPublicada(correoPublicado, servidor, api, clave)
+                repository.iniciarSesionCuentaPublicada(correoPublicado, servidor, api, clave, invitacion)
             } else {
                 val id = checkNotNull(repository.sesionActual()).id
                 try {
-                    repository.conectarCuentaEquipo(id, servidor, api, clave)
+                    repository.conectarCuentaEquipo(id, servidor, api, clave, invitacion)
                 } catch (error: HttpException) {
-                    if (error.code() != 403 || ConfiguracionServidor.accesoDirecto(servidor)) throw error
+                    if (error.code() != 403 || configuracion.ingresoConEquipo(servidor)) throw error
                     repository.confirmarCuentaEquipo(id, servidor, api, clave)
                 }
             }
@@ -189,7 +190,9 @@ class AuthViewModel(
             repository.cerrarSesion()
             when ((error as? HttpException)?.code()) {
                 401 -> "Revisa tu correo y contraseña o pide al administrador verificar tu cuenta en Equipo."
-                403 -> "La sala todavía requiere una invitación. Pide al administrador revisar su configuración."
+                403 -> if (configuracion.requierePase(servidor)) {
+                    "Verifica que la invitación corresponda a esta cuenta y siga vigente."
+                } else "La sala todavía requiere una invitación. Pide al administrador revisar su configuración."
                 404 -> "El servidor configurado todavía no admite el ingreso con Equipo."
                 429 -> "Espera un minuto antes de volver a intentar."
                 502, 503, 530 -> "La sala de Equipo no responde. Pide al administrador verificar el servidor y su enlace."
@@ -206,7 +209,7 @@ class AuthViewModel(
     fun publicarCuentasEnEquipo(codigo: String, alPublicar: () -> Unit) {
         if (_administracion.value.procesando) return
         val cuenta = _estado.value.usuario?.takeIf { it.administraDispositivo } ?: return
-        val servidor = servidorEquipo.value
+        val servidor = servidorEquipo.value.url
         if (servidor.isBlank() || codigo.isBlank()) return
         _administracion.update { it.copy(procesando = true, mensaje = null) }
         viewModelScope.launch {
@@ -220,7 +223,7 @@ class AuthViewModel(
                 if (cuentas.cuentas.isEmpty()) {
                     "Esta sala pública admite cuentas de prueba. Configura la dirección HTTPS privada del equipo para publicar las cuentas que registraste."
                 } else {
-                    val servicio = RetrofitCatalogo.crearEquipo(servidor)
+                    val servicio = RetrofitCatalogo.crearEquipo(servidor, configuracion)
                     val total = servicio.publicarCuentas("Bearer ${codigo.trim()}", cuentas).total
                     alPublicar()
                     "Cuentas y permisos publicados en Equipo ($total)."
@@ -259,7 +262,7 @@ class AuthViewModel(
         _estado.update { it.copy(procesando = true, mensaje = null) }
         viewModelScope.launch {
             val resultado = withContext(Dispatchers.Default) {
-                runCatching { repository.prepararBiometria(clave, servidorEquipo.value) }
+                runCatching { repository.prepararBiometria(clave, servidorEquipo.value.url) }
             }
             resultado.onSuccess { operacion ->
                 operacionBiometrica = operacion
@@ -423,7 +426,7 @@ class AuthViewModel(
 
     fun comprobarServidorDeSesion() {
         val origen = estado.value.usuario?.origenEquipo
-        if (origen != null && origen != servidorEquipo.value) cerrarSesion()
+        if (origen != null && origen != servidorEquipo.value.url) cerrarSesion()
         limpiarErrores()
     }
 

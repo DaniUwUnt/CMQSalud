@@ -54,21 +54,23 @@ private fun recordarDocumentos(
     contexto: Context,
     usuario: UsuarioDemo,
     servidor: String,
+    requierePase: Boolean,
+    configuracion: ConfiguracionServidor,
     miembro: String?,
     equipo: EquipoRepository,
     local: DocumentoViewModel
-): ContextoDocumental = key(servidor, miembro) {
+): ContextoDocumental = key(servidor, miembro, requierePase) {
     if (miembro == null || servidor.isBlank()) {
         if (usuario.origenEquipo == null) ContextoDocumental(local, usuario, null)
         else ContextoDocumental(local, null, "Conecta tu cuenta de Equipo para ver los documentos.")
     } else {
         val fabrica = remember(equipo) {
             DocumentoViewModelFactory(DocumentoEnLineaRepository(
-                contexto, RetrofitCatalogo.crearDocumentosEnLinea(servidor)
+                contexto, RetrofitCatalogo.crearDocumentosEnLinea(servidor, configuracion)
             ) { equipo.autorizacionDocumental(usuario.id, miembro) })
         }
         val modelo: DocumentoViewModel = viewModel(
-            key = "documentos-${usuario.id}-$servidor-$miembro", factory = fabrica
+            key = "documentos-${usuario.id}-$servidor-$miembro-$requierePase", factory = fabrica
         )
         val fuente = checkNotNull(modelo.fuenteEnLinea)
         val mesa by fuente.mesa.collectAsStateWithLifecycle()
@@ -103,16 +105,20 @@ fun CMQSaludApp(
         AuthNavigation(viewModel = authViewModel, onAccesoRapido = { onBiometria(null) },
             onConfigurarServidor = { mostrarServidor = true })
     } else key(usuario.id, usuario.rol) {
-        val servidor by configuracion.url.collectAsStateWithLifecycle()
-        val servicios = remember(servidor) {
+        val seleccion by configuracion.seleccion.collectAsStateWithLifecycle()
+        val servidor = seleccion.url
+        val servicios = remember(seleccion) {
             val url = servidor.takeIf(String::isNotBlank)
-            val catalogo = CatalogoViewModelFactory(CatalogoRepository(url?.let(RetrofitCatalogo::crearServicio)))
+            val catalogo = CatalogoViewModelFactory(CatalogoRepository(
+                url?.let { RetrofitCatalogo.crearServicio(it, configuracion) }
+            ))
             val equipo = EquipoRepository(contexto, authViewModel.repository, equipoDao,
-                url?.let(RetrofitCatalogo::crearEquipo), servidor)
+                url?.let { RetrofitCatalogo.crearEquipo(it, configuracion) }, servidor, configuracion)
             catalogo to equipo
         }
         val equipo: EquipoViewModel = viewModel(
-            key = "equipo-${usuario.id}-$servidor", factory = EquipoViewModelFactory(servicios.second, usuario.id)
+            key = "equipo-${usuario.id}-$servidor-${seleccion.requierePase}",
+            factory = EquipoViewModelFactory(servicios.second, usuario.id)
         )
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         LaunchedEffect(lifecycle, equipo) {
@@ -120,7 +126,9 @@ fun CMQSaludApp(
         }
         val remoto by equipo.compartido.collectAsStateWithLifecycle()
         val miembro = remoto.miembroId
-        val documentos = recordarDocumentos(contexto, usuario, servidor, miembro, servicios.second, viewModel)
+        val documentos = recordarDocumentos(
+            contexto, usuario, servidor, seleccion.requierePase, configuracion, miembro, servicios.second, viewModel
+        )
         val modeloDocumental = documentos.modelo
         val fuente = modeloDocumental.fuenteEnLinea
         val cuentaDocumental = documentos.cuenta

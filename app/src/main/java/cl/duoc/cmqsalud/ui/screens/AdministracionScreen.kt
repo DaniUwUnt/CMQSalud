@@ -70,7 +70,8 @@ private data class ConfirmacionAdmin(val cuenta: CuentaAdministrable, val accion
 fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrirAuditoria: () -> Unit, onCrearCuenta: () -> Unit) {
     val autenticacion by viewModel.estado.collectAsStateWithLifecycle()
     val admin by viewModel.administracion.collectAsStateWithLifecycle()
-    val servidor by viewModel.servidorEquipo.collectAsStateWithLifecycle()
+    val seleccion by viewModel.servidorEquipo.collectAsStateWithLifecycle()
+    val servidor = seleccion.url
     var busqueda by rememberSaveable { mutableStateOf("") }
     var verActividad by rememberSaveable { mutableStateOf(false) }
     var confirmacion by remember { mutableStateOf<ConfirmacionAdmin?>(null) }

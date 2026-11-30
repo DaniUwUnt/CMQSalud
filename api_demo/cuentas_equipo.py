@@ -137,8 +137,11 @@ class CuentasEquipo:
         conectar = datos.get("conectar", False)
         if not isinstance(conectar, bool):
             raise ErrorEquipo(HTTPStatus.BAD_REQUEST, "Indica cómo quieres entrar a Equipo.")
+        invitacion = None
         if conectar and not self.acceso_directo:
-            raise ErrorEquipo(HTTPStatus.FORBIDDEN, "Esta sala requiere una invitación.")
+            if datos.get("invitacion") is None:
+                raise ErrorEquipo(HTTPStatus.FORBIDDEN, "Esta sala requiere una invitación.")
+            invitacion = huella(texto(datos, "invitacion", 1, 64))
         if not isinstance(clave, str) or not clave:
             raise ErrorEquipo(HTTPStatus.BAD_REQUEST, "Ingresa la contraseña de tu cuenta.")
         no_autorizada = ErrorEquipo(HTTPStatus.UNAUTHORIZED,
@@ -169,6 +172,8 @@ class CuentasEquipo:
                 raise no_autorizada
             if conectar:
                 actual = db.execute("SELECT * FROM cuentas_equipo WHERE id = ?", (cuenta["id"],)).fetchone()
+                if invitacion is not None:
+                    self.usar_invitacion(db, invitacion, actual["id"], permitir_reingreso=True)
                 return {
                     "vinculo": self.vincular(db, actual, foto_perfil(datos)),
                     "cuenta": {campo: actual[campo] for campo in ("id", "nombre", "rol", "unidad", "cargo")},
@@ -193,19 +198,22 @@ class CuentasEquipo:
                 """, (huella(sesion), self.equipo.ahora())).fetchone()
             if cuenta is None:
                 raise ErrorEquipo(HTTPStatus.UNAUTHORIZED, "Confirma tu cuenta para volver a unirte al grupo.")
-            identidad = cuenta["id"]
-            invitacion = db.execute("SELECT usada, cupo FROM invitaciones WHERE codigo = ? AND vence > ?",
-                                    (codigo, self.equipo.ahora())).fetchone()
-            if invitacion is None:
-                raise ErrorEquipo(HTTPStatus.FORBIDDEN, "La invitación es inválida o venció.")
-            usado = db.execute("SELECT 1 FROM usos_invitaciones WHERE codigo = ? AND cuenta = ?",
-                               (codigo, identidad)).fetchone()
-            if usado is None:
-                if invitacion["usada"] >= invitacion["cupo"]:
-                    raise ErrorEquipo(HTTPStatus.FORBIDDEN, "La invitación ya ocupó todos sus cupos.")
-                db.execute("INSERT INTO usos_invitaciones(codigo, cuenta) VALUES (?, ?)", (codigo, identidad))
-                db.execute("UPDATE invitaciones SET usada = usada + 1 WHERE codigo = ?", (codigo,))
+            self.usar_invitacion(db, codigo, cuenta["id"])
             return self.vincular(db, cuenta, foto)
+
+    def usar_invitacion(self, db, codigo, identidad, permitir_reingreso=False):
+        invitacion = db.execute("SELECT usada, cupo, vence FROM invitaciones WHERE codigo = ?", (codigo,)).fetchone()
+        usado = db.execute("SELECT 1 FROM usos_invitaciones WHERE codigo = ? AND cuenta = ?",
+                           (codigo, identidad)).fetchone()
+        if usado is not None and permitir_reingreso:
+            return
+        if invitacion is None or invitacion["vence"] <= self.equipo.ahora():
+            raise ErrorEquipo(HTTPStatus.FORBIDDEN, "La invitación es inválida o venció.")
+        if usado is None:
+            if invitacion["usada"] >= invitacion["cupo"]:
+                raise ErrorEquipo(HTTPStatus.FORBIDDEN, "La invitación ya ocupó todos sus cupos.")
+            db.execute("INSERT INTO usos_invitaciones(codigo, cuenta) VALUES (?, ?)", (codigo, identidad))
+            db.execute("UPDATE invitaciones SET usada = usada + 1 WHERE codigo = ?", (codigo,))
 
     @staticmethod
     def vincular(db, cuenta, foto):

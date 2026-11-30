@@ -154,6 +154,31 @@ class EquipoTest(unittest.TestCase):
         with self.equipo.conexion() as db:
             self.assertEqual(0, db.execute("SELECT COUNT(*) FROM invitaciones").fetchone()[0])
 
+    def test_login_con_invitaciones_individuales_y_reingreso(self):
+        perfiles = [cuenta_prueba(nombre, rol) for nombre, rol in [
+            ("Titular", "FUNCIONARIO"), ("Revisor", "RECURSOS_HUMANOS"), ("Gestión", "ADMINISTRADOR")
+        ]]
+        self.cuentas.publicar(ADMINISTRACION, {"cuentas": perfiles})
+        primera, segunda, tercera, sin_usar = self.equipo.invitar(4)
+
+        def ingresar(cuenta, codigo):
+            return self.cuentas.iniciar_sesion({
+                "correo": cuenta["correo"], "clave": CLAVE, "conectar": True, "invitacion": codigo,
+            })
+
+        self.assertEqual(perfiles[0]["id"], ingresar(perfiles[0], primera)["vinculo"]["id"])
+        with self.assertRaises(ErrorEquipo) as cupo_ocupado:
+            ingresar(perfiles[1], primera)
+        self.assertEqual(HTTPStatus.FORBIDDEN, cupo_ocupado.exception.estado)
+        self.assertEqual("RECURSOS_HUMANOS", ingresar(perfiles[1], segunda)["cuenta"]["rol"])
+        self.assertEqual(perfiles[2]["id"], ingresar(perfiles[2], tercera)["vinculo"]["id"])
+
+        self.instante += INVITACION_SEGUNDOS
+        with self.assertRaises(ErrorEquipo) as vencido:
+            ingresar(perfiles[2], sin_usar)
+        self.assertEqual(HTTPStatus.FORBIDDEN, vencido.exception.estado)
+        self.assertEqual(perfiles[0]["id"], ingresar(perfiles[0], primera)["cuenta"]["id"])
+
     def test_publicacion_en_sala_ficticia_rechaza_el_lote_mixto(self):
         sala = CuentasEquipo(self.equipo, ADMINISTRACION.removeprefix("Bearer "),
                              acceso_directo=True, solo_cuentas_ficticias=True)

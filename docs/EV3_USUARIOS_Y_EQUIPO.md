@@ -1,4 +1,4 @@
-# CMQ Salud 1.12.4-ev3
+# CMQ Salud 1.12.6-ev3
 
 ## Cuentas y alcance de la evaluación
 
@@ -31,7 +31,7 @@ El acceso rápido requiere biometría fuerte compatible y ya configurada. Androi
 | Perfil | Ámbito y acciones implementadas |
 | --- | --- |
 | Funcionario | Consulta sus documentos y puede solicitar correcciones. Registra solicitudes de tipo **Permiso** a su nombre. |
-| Jefatura | Consulta documentos ordinarios de su unidad y el estado de sus licencias médicas. Resuelve y rectifica decisiones de permisos de esa unidad. |
+| Jefatura | Consulta documentos ordinarios de su unidad y el estado de las licencias médicas de esa unidad. Resuelve revisiones y rectifica decisiones de permisos de su unidad. |
 | Administrativo | Registra contratos, anexos laborales, certificados y permisos para su unidad y solicita correcciones. La autorización de antecedentes sensibles amplía los tipos permitidos dentro de la misma unidad. |
 | Recursos Humanos | Registra, revisa, rectifica y gestiona la papelera dentro de su ámbito. Los antecedentes sensibles requieren autorización explícita. |
 | Administrador del sistema | Gestiona cuentas, perfiles y auditoría operativa con referencias a los registros. |
@@ -42,45 +42,27 @@ El acceso rápido requiere biometría fuerte compatible y ya configurada. Androi
 
 **Seguimiento y avisos** incluye documentos pendientes para los revisores autorizados y una sección de movimientos. RR. HH. recibe avisos de revisión, rectificación, retiro, restauración y eliminación definitiva en su ámbito, además de las cargas y correcciones pendientes. Jefatura recibe avisos de los permisos de su unidad. El titular y quien registró un documento reciben las decisiones y los movimientos que les corresponden. El servidor filtra los avisos con el rol, la unidad y la autorización de acceso a antecedentes sensibles.
 
-## Catálogo y grupo compartido de prueba
+## Sala compartida con URL e invitación
 
-La APK preparada para una sala incluye su dirección. Cada participante elige **Iniciar sesión** con su correo y contraseña. Las cuentas habilitadas por el administrador funcionan también en una instalación nueva cuando se usa el servidor actualizado. Desde la pantalla de acceso se puede configurar otra dirección y elegir **Iniciar sesión con Equipo**. Los permisos de los documentos en línea se leen de la cuenta publicada.
+La demostración remota usa el servidor de prueba en el PC y un túnel TLS de Pinggy. Todos los celulares usan la misma URL base HTTPS. Cada cuenta usa su propia invitación. El código de invitación lleva también el pase de conexión de la sala.
 
-El administrador puede usar **Entrar en modo local** para acceder al panel con la cuenta que administra ese dispositivo. Usa **Publicar cuentas en Equipo** cuando incorpora cuentas o cambia sus datos o permisos. En el modo de prueba, el servidor muestra el código privado de administración al iniciarse. La [instalación permanente](../despliegue/README.md) conserva un código privado en el host y lo reutiliza en cada reinicio. Las cuentas, los documentos y la papelera se conservan al reutilizar la base SQLite de la sala.
+1. En **Configurar servidor de Equipo**, elige **Escribir URL**, pega la dirección y la invitación completa y pulsa **Guardar**. Con sesión abierta, esta opción está en **Equipo → flecha → Configurar servidor**.
+2. En el celular que administra las cuentas, elige **Entrar en modo local**. Desde **Panel de administración → Publicar cuentas en Equipo**, usa el código privado de administración de esa sala. Publica otra vez si creas cuentas o cambias sus datos, rol, ámbito o habilitación.
+3. Cada participante pulsa **Iniciar sesión** y usa el correo registrado y la contraseña de su cuenta de CMQ Salud. El servidor asigna el rol de la cuenta publicada. La presencia se consulta en **Equipo → Funcionarios**.
 
-Para preparar esa modalidad, inicia el servidor con `--administrar-cuentas --acceso-directo` y la base SQLite de la sala. Empaqueta la app con `-PcmqSalaEquipoUrl=<dirección HTTPS de la sala>`. El servidor valida la cuenta en **POST /equipo/sesiones** y emite el vínculo de acceso con su rol publicado. La APK preparada usa la dirección durante la vigencia del servidor y su enlace HTTPS.
+La invitación se canjea dentro de los primeros 20 minutos y se vincula a la cuenta que la usa. Si pruebas cuentas distintas en el mismo celular, guarda el código correspondiente a la cuenta con la que entrarás. El código privado de administración se destina a publicar cuentas desde el panel.
 
-Para una sala pública de prueba, usa una base nueva y añade `--solo-cuentas-ficticias`. Crea los perfiles del piloto con datos inventados y correos como `funcionario@cmq.test`. Al usar un Quick Tunnel, la app limita el ingreso y la publicación a esos correos.
+El enlace gratuito de Pinggy dura hasta 60 minutos por sesión y depende de que el PC siga encendido y conectado. Al abrir otro túnel se genera una URL diferente. Reutilizar el mismo archivo SQLite de la sala permite recuperar las cuentas publicadas, el chat, los documentos y la papelera. [Duración de los túneles gratuitos de Pinggy](https://pinggy.io/#pricing).
 
-### Sala con invitación
+Para demostrar la sincronización, entra con cuentas distintas de **Administrativo**, **RR. HH.** y **Funcionario**. Asigna al Administrativo y al Funcionario la misma unidad. El Administrativo registra un certificado de ensayo para el Funcionario. RR. HH. lo ve en **Documentos** y resuelve la revisión. El Funcionario ve su certificado y la decisión. El historial registra cada acción. Cada versión admite hasta ocho archivos con un máximo de 8 MB en total.
 
-En el directorio del proyecto, con Python 3.11 o posterior, inicia una sala de ensayo con un código privado de administración y una invitación común para tres cuentas.
+El chat y el directorio se actualizan aproximadamente cada 2,5 segundos más el tiempo de red. La presencia vence a los 35 segundos si se interrumpe la comunicación. La app consulta los documentos y muestra los cambios autorizados de la sala. Si se corta la red al guardar, conserva el borrador para reintentar.
 
-```powershell
-py -3 api_demo/servidor.py --equipo-db sala_ev3.sqlite3 --administrar-cuentas --cupo 3
-```
+La app detecta mensajes y movimientos mediante consultas. Con la app en segundo plano, las revisiones periódicas dependen de WorkManager y su intervalo mínimo es de 15 minutos. Android puede posponerlas según la conexión y la batería.
 
-1. Configura la dirección de la sala en la flecha de **Equipo**. Usa el dispositivo donde el administrador mantiene las cuentas ficticias del piloto.
-2. Abre **Panel de administración → Publicar cuentas en Equipo**. Usa el código privado que imprime la consola. Se publican nombre, correo, cargo, habilitación, rol y ámbito, junto a los verificadores de contraseña. La contraseña se comprueba al autenticar. Si cambia algún rol, correo o estado de habilitación, publica de nuevo desde el mismo dispositivo.
-3. Cada participante que ya tiene su cuenta del piloto en el celular elige **Iniciar sesión con Equipo** con sus credenciales habituales. En **Equipo → Unirse a grupo compartido** usa la misma invitación común. Una sesión local que estaba abierta puede confirmar su contraseña durante la primera conexión con la sala.
+### Catálogo en el emulador
 
-La invitación vence en 20 minutos y reserva un cupo por cuenta. El servidor obtiene el nombre, el rol y los permisos de la cuenta autenticada. Si la misma cuenta se conecta desde otro teléfono, pasa a usar el vínculo de ese dispositivo. Al cerrar sesión o pasar la app a segundo plano se intenta avisar la desconexión. Si se interrumpe la red antes de que llegue, la última presencia vence a los 35 segundos. Con la app abierta, el directorio y el chat se consultan aproximadamente cada 2,5 segundos más el tiempo de respuesta de la red.
-
-CMQ Salud publica avisos cuando detecta mensajes nuevos o novedades documentales. Con la app abierta, usa las consultas de Equipo y Documentos. En segundo plano, Android programa una consulta al salir y revisiones periódicas con WorkManager. El intervalo periódico mínimo es de 15 minutos y Android puede demorar la ejecución según la conexión y el ahorro de batería. Al cerrar sesión se cancelan las comprobaciones programadas.
-
-En un teléfono, **Nuevo → Tipo de documento** abre el catálogo local de inmediato. Si se pierde la conexión a un servidor configurado, el formulario muestra el error y presenta automáticamente las opciones locales permitidas para el rol.
-
-En **Configurar servidor** se puede guardar una URL base HTTPS que exponga `/tipos-documento` y las rutas de `/equipo`. La demo del emulador usa `10.0.2.2:8765`. Para probar con el APK de ensayo en el teléfono conectado por USB, inicia el servidor en el computador y ejecuta lo siguiente con Android Platform-Tools.
-
-```powershell
-adb reverse tcp:8765 tcp:8765
-```
-
-Después, elige **Teléfono por USB** dentro de **Configurar servidor**. Si conectas varios teléfonos al mismo equipo, usa `adb -s SERIAL reverse tcp:8765 tcp:8765` en cada uno. Para uso entre teléfonos sin USB se requiere un servicio HTTPS compartido y el servidor actualizado. Si ya hay una sala en el equipo, la opción `--puerto` permite iniciar otra con su propio archivo `--equipo-db`. El túnel debe apuntar al puerto que imprime el servidor.
-
-Para demostrar el flujo, entra con una cuenta **Administrativo** en el primer teléfono, **RR. HH.** en el segundo y **Funcionario** de la misma unidad en el tercero. Usa la invitación común en los tres. Desde el primero registra un certificado de prueba asignado al funcionario. El segundo lo recibe en **Documentos** sin actualizar la pantalla y puede aprobarlo, rechazarlo o enviarlo a papelera según su estado. El tercero puede ver su certificado y la decisión. El historial usa la identidad de sala de quien realizó cada acción. Cada versión admite hasta 8 archivos y 8 MB de adjuntos en total.
-
-La sala en línea comienza con su propio registro documental. Los documentos anteriores de Room se consultan en modo local. Dentro de la sala, una pérdida de conexión se muestra en **Documentos** y el formulario puede reintentar el guardado. La confirmación aparece cuando el servidor registra el documento.
+Para la defensa puedes ejecutar la demo de catálogo en la variante **debug** con Python y el emulador. La API de ensayo responde en `http://127.0.0.1:8765/tipos-documento` desde el PC. La APK de ensayo usa **Emulador Android** en el diálogo del servidor. Sigue [la demostración de Cargando, Datos y Error](EA3_CATALOGO_Y_PRUEBAS.md). El modo local guarda documentos en Room. La sala remota guarda su propio registro compartido.
 
 ## Qué mostrar en el código
 

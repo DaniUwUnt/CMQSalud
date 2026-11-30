@@ -55,7 +55,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cl.duoc.cmqsalud.data.DatosRegistroUsuario
-import cl.duoc.cmqsalud.data.ConfiguracionServidor
 import cl.duoc.cmqsalud.data.RolDemo
 import cl.duoc.cmqsalud.data.ContratoDemo
 import cl.duoc.cmqsalud.data.admiteDatosSensibles
@@ -72,8 +71,9 @@ import cl.duoc.cmqsalud.viewmodel.ModoIngreso
 fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapido: () -> Unit,
     onConfigurarServidor: () -> Unit) {
     val estado by viewModel.estado.collectAsStateWithLifecycle()
-    val servidor by viewModel.servidorEquipo.collectAsStateWithLifecycle()
-    val accesoDirecto = ConfiguracionServidor.accesoDirecto(servidor)
+    val seleccion by viewModel.servidorEquipo.collectAsStateWithLifecycle()
+    val servidor = seleccion.url
+    val accesoDirecto = seleccion.ingresoConEquipo
     var correo by rememberSaveable { mutableStateOf("") }
     var clave by remember { mutableStateOf("") }
     var mostrarDialogoRecuperacion by rememberSaveable { mutableStateOf(false) }
@@ -96,7 +96,7 @@ fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapi
     AuthScaffold(
         titulo = cuentaRecordada?.let { "Hola, ${it.nombre}" } ?: "Bienvenido/a",
         subtitulo = if (cuentaRecordada != null) "Ingresa tu contraseña para continuar."
-            else if (accesoDirecto) "Ingresa a la sala de prueba de Equipo"
+            else if (accesoDirecto) "Sala de Equipo · ${java.net.URI(servidor).host}"
             else "Ingresa a tu espacio documental de prueba"
     ) {
         if (cuenta != null && estado.modoIngreso == ModoIngreso.RAPIDO) {

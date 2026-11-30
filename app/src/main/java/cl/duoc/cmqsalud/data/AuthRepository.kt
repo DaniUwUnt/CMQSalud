@@ -428,13 +428,14 @@ class AuthRepository(context: Context) {
     }
 
     internal suspend fun conectarCuentaEquipo(
-        id: String, origen: String, api: EquipoApiService, clave: String
+        id: String, origen: String, api: EquipoApiService, clave: String, invitacion: String? = null
     ): VinculoEquipo {
         val usuario = checkNotNull(sesionActual()?.takeIf { it.id == id })
         check(usuario.origenEquipo == null || usuario.origenEquipo == origen)
         comprobarCorreoParaSala(usuario.correo, origen)
         val foto = withContext(Dispatchers.IO) { avatarEquipo(id, id) }
-        val comprobacion = api.iniciarSesion(IngresoEquipo(usuario.correo, clave, conectar = true, foto = foto))
+        val comprobacion = api.iniciarSesion(IngresoEquipo(usuario.correo, clave, conectar = true, foto = foto,
+            invitacion = invitacion))
         val vinculo = requireNotNull(comprobacion.vinculo) { "Esta sala todavía requiere invitación." }
         check(vinculo.id.isNotBlank() && vinculo.token.isNotBlank())
         withContext(Dispatchers.IO) {
@@ -446,10 +447,12 @@ class AuthRepository(context: Context) {
         return vinculo
     }
 
-    internal suspend fun iniciarSesionCuentaPublicada(correo: String, origen: String, api: EquipoApiService, clave: String) {
+    internal suspend fun iniciarSesionCuentaPublicada(
+        correo: String, origen: String, api: EquipoApiService, clave: String, invitacion: String? = null
+    ) {
         val email = normalizar(correo)
         comprobarCorreoParaSala(email, origen)
-        val resultado = api.iniciarSesion(IngresoEquipo(email, clave, conectar = true))
+        val resultado = api.iniciarSesion(IngresoEquipo(email, clave, conectar = true, invitacion = invitacion))
         val cuenta = checkNotNull(resultado.cuenta) { "El servidor debe actualizarse para reconocer tu cuenta en este celular." }
         val vinculo = checkNotNull(resultado.vinculo)
         val miembro = checkNotNull(cuenta.id)
