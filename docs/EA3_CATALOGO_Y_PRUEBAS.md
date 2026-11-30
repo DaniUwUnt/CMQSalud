@@ -1,6 +1,6 @@
 # CMQ Salud EA3 catálogo documental y pruebas
 
-Equipo 7 de DSY1105. La actividad se aplicó sobre la versión del Hito 2. En **Nuevo**, el formulario necesita los tipos documentales que la persona puede seleccionar y una descripción breve de cada tipo. Antes obtenía todas las opciones de una lista fija de Kotlin. La versión 1.9.1-ea3 consulta un catálogo de prueba.
+Equipo 7 de DSY1105. En **Nuevo**, el formulario solicita al catálogo de prueba los tipos documentales y sus descripciones. La demostración parte de CMQ Salud 1.12.2.
 
 ## Qué solicita la app
 
@@ -18,13 +18,13 @@ El endpoint es **`GET /tipos-documento`**. El servicio responde con un objeto JS
 }
 ```
 
-La API solo entrega metadatos del catálogo. El formulario combina los tipos activos con los permisos del perfil. Por ejemplo, un funcionario continúa viendo **Permiso** aunque el servicio ofrezca **Contrato**. Los documentos siguen guardándose en Room en este ejercicio.
+La API entrega los metadatos del catálogo. El formulario muestra los tipos activos que el perfil tiene permiso de registrar. En la demostración local, los documentos se guardan en Room.
 
 ## Recorrido de la solicitud
 
 | Archivo | Responsabilidad |
 |---|---|
-| `RegistroDocumentoScreen.kt` y `TipoDocumentoSelector.kt` | Abrir el formulario, observar `uiState` con `collectAsStateWithLifecycle` y mostrar el catálogo y sus acciones. |
+| `RegistroDocumentoScreen.kt` y `TipoDocumentoSelector.kt` | Al abrir el formulario, llamar a `cargar()`, observar `uiState` con `collectAsStateWithLifecycle` y mostrar el estado del catálogo. |
 | `CatalogoViewModel.kt` | Iniciar la consulta en `viewModelScope`, emitir `Cargando` y luego publicar `Datos` o `Error` en un `StateFlow` de solo lectura. |
 | `CatalogoRepository.kt` | Pedir los tipos, conservar el orden de la respuesta y excluir opciones inactivas, desconocidas o repetidas. Traduce un error HTTP, de red o de formato a un mensaje útil para la pantalla. |
 | `CatalogoApiService.kt` | Declarar `@GET("tipos-documento")`. Usa `CatalogoDto` para el objeto JSON y `TipoDocumentoDto` para cada fila. |
@@ -36,14 +36,14 @@ La API solo entrega metadatos del catálogo. El formulario combina los tipos act
 2. Desde la raíz del proyecto abre la terminal e inicia la API simulada con Python 3.
 
    ```powershell
-   python api_demo/servidor.py --demora 3
+   py -3 api_demo/servidor.py --demora 3
    ```
 
    El navegador del computador puede consultar `http://127.0.0.1:8765/tipos-documento`. El emulador accede al mismo servicio mediante `http://10.0.2.2:8765/`. El puerto solo está abierto en la interfaz local del computador. [Documentación del emulador de Android](https://developer.android.com/studio/run/emulator-networking-address#networkaddressspace)
 
-3. En una instalación nueva, usa **Configurar administración del piloto** en el ingreso y crea una cuenta de prueba. Desde su panel habilita una cuenta ficticia de **Recursos Humanos** o **Funcionario**. Entra con esa cuenta y pulsa **Nuevo**. Verás **Cargando tipos de documento** y después **Catálogo en línea**.
-4. Para ver **Error**, detén el servidor con Ctrl+C y vuelve a levantarlo con `python api_demo/servidor.py --escenario error`. En **Nuevo**, pulsa **Consultar catálogo**. El servicio devolverá HTTP 503. **Reintentar** vuelve a consultar la API y **Usar catálogo local** deja continuar con las opciones permitidas del piloto.
-5. Vuelve al escenario normal y pulsa **Consultar catálogo** o **Reintentar**. Comprueba que vuelve a **Catálogo en línea**. Puedes cambiar la descripción de **Certificado** en el JSON y consultar otra vez para comprobar qué dato proviene del servicio.
+3. Si el emulador tiene otra dirección guardada, elige **Emulador Android** en **Configurar servidor de Equipo**, disponible en la pantalla de ingreso. En una instalación nueva, usa **Configurar administración del piloto** y crea una cuenta de prueba. Desde su panel habilita una cuenta ficticia de **Recursos Humanos**. Entra con esa cuenta y pulsa **Nuevo**. Verás **Cargando tipos de documento** y después **Catálogo en línea**.
+4. Para ver **Error**, detén el servidor con Ctrl+C y vuelve a levantarlo con `py -3 api_demo/servidor.py --escenario error`. Sal del formulario y vuelve a abrir **Nuevo**. El servicio devolverá HTTP 503 y la pantalla mostrará el mensaje de error y **Catálogo local disponible**.
+5. Vuelve al escenario normal y abre **Nuevo** otra vez para ver **Catálogo en línea**. Como ejercicio, cambia la descripción de **Certificado** en el JSON y vuelve a abrir el formulario para identificar el dato que vino del servicio. Restaura la descripción al terminar.
 
 La URL de ensayo usa HTTP solo en la variante `debug`. Una URL de servicio configurable debe ser HTTPS y se indica con `-PcmqCatalogoUrl=https://…/`. La variante de producción funciona con el catálogo local cuando no se configura un servicio.
 
@@ -63,6 +63,8 @@ Ejecuta `ReglasProyectoEa3Test` con el triángulo verde junto al nombre de la cl
 
 `CatalogoRepositoryTest` comprueba el filtrado y hace llamadas HTTP controladas con **MockWebServer**. El servidor dentro de las pruebas fija el cuerpo JSON y el código de respuesta. Esto permite verificar el GET sin depender de un servicio público. Un mock con Mockito de `CatalogoApiService` serviría para probar el Repository aislando también HTTP.
 
+Para practicar una modificación sencilla, ejecuta `ContrasenaRegistroTest`. Cambia temporalmente `clave.length >= 8` a `clave.length >= 9` en `ContrasenaRegistro.kt`. La prueba de `Clave123` queda roja porque `assertTrue` esperaba que los ocho caracteres fueran suficientes. Restaura el 8 y ejecuta la prueba otra vez. Verde indica que se cumplieron las comprobaciones.
+
 Para repetir todas las pruebas desde la terminal de Android Studio:
 
 ```powershell
@@ -70,3 +72,9 @@ Para repetir todas las pruebas desde la terminal de Android Studio:
 ```
 
 El informe se genera en `app/build/reports/tests/testDebugUnitTest/index.html`. La evaluación se puede explicar con un caso válido, uno inválido y uno de borde de las funciones anteriores.
+
+## APK firmado e historial
+
+- **Debug** es la variante de desarrollo con firma automática de Android. **Release** se prepara para la entrega y se firma con una clave del equipo. La firma permite a Android verificar la integridad del APK y la identidad de su firmante. El *keystore* contiene la clave y el *alias* identifica la entrada que se utilizará.
+- En Android Studio, abre **Build → Generate Signed Bundle/APK**, elige **APK**, selecciona el keystore y el alias y luego elige **release** y una carpeta de destino. Puedes abrir la carpeta generada desde la notificación de Android Studio. Instala el APK en un dispositivo de prueba y abre **Nuevo** para verificar el funcionamiento. [Firma de aplicaciones Android](https://developer.android.com/studio/publish/app-signing#sign_release)
+- En la rama `ev3/usuarios-y-equipo`, usa `git show 02dc9ce` para localizar la integración del catálogo y `git show 26173df` para la corrección de RUT. Antes de la defensa, identifica en el historial los commits que puedes explicar como aportes propios.
