@@ -104,3 +104,5 @@ Se cambió el mensaje bajo el formulario por un diálogo central animado con íc
 - Avances históricos de Semana 9 y Parcial 2: `docs/`.
 
 **Límites:** SharedPreferences locales y auditoría local NO equivalen a autenticación institucional, permisos resistentes a manipulación, trazabilidad certificada, cumplimiento sanitario ni uso con documentos reales. No usar RUT, teléfonos ni claves reales. No realizar commits ficticios del compañero.
+
+
