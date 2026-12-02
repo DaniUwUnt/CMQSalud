@@ -1,6 +1,7 @@
 package cl.duoc.cmqsalud.notificaciones
 
 import android.content.Context
+import android.os.Build
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.work.Constraints
@@ -9,20 +10,27 @@ import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import cl.duoc.cmqsalud.data.AuthRepository
 import cl.duoc.cmqsalud.data.CMQDatabase
 import cl.duoc.cmqsalud.data.ConfiguracionServidor
 import cl.duoc.cmqsalud.data.DocumentoEnLineaRepository
 import cl.duoc.cmqsalud.data.EquipoRepository
+import cl.duoc.cmqsalud.data.INTERVALO_CHAT_MS
 import cl.duoc.cmqsalud.data.avisosDocumentales
 import cl.duoc.cmqsalud.data.remote.RetrofitCatalogo
+import cl.duoc.cmqsalud.model.AvisoDocumental
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import retrofit2.HttpException
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -42,29 +50,49 @@ class AvisosWorker(context: Context, parametros: WorkerParameters) : CoroutineWo
             RetrofitCatalogo.crearEquipo(servidor, configuracion), servidor, configuracion)
         val vinculo = equipo.leerVinculo(cuenta) ?: return@coroutineScope Result.success()
 
-        fun puedePublicar() = !ciclo.value.isAtLeast(Lifecycle.State.STARTED) &&
+        fun puedePublicar() = !ciclo.value.isAtLeast(Lifecycle.State.STARTED) && avisos.activos(cuenta) &&
+            avisos.permitidos() &&
             configuracion.leerUrl() == servidor && equipo.leerVinculo(cuenta) == vinculo
 
-        val chat = async {
-            consultar {
-                val grupo = equipo.consultar(cuenta, vinculo)
-                if (puedePublicar()) avisos.observarChat(cuenta, vinculo.id, grupo.mensajes, viendoChat = false)
+        suspend fun avisarChat() = consultar {
+            val grupo = equipo.consultar(cuenta, vinculo)
+            if (puedePublicar()) avisos.observarChat(cuenta, vinculo.id, grupo.mensajes, viendoChat = false)
+        }
+        val fuente = DocumentoEnLineaRepository(
+            applicationContext, RetrofitCatalogo.crearDocumentosEnLinea(servidor, configuracion)
+        ) {
+            equipo.autorizacionDocumental(cuenta, vinculo.id)
+        }
+        val novedadesDocumentales = fuente.avisosDocumentales(vinculo.id)
+        fun avisarDocumentos(novedades: List<AvisoDocumental>) {
+            if (fuente.mesa.value != null && puedePublicar()) {
+                avisos.observarDocumentos(cuenta, novedades.map {
+                    it.copy(clave = "${vinculo.id}/${it.clave}")
+                }, auth.lecturaAvisos(), vinculo.id)
             }
         }
+
+        val hasta = inputData.getLong(FIN_DE_ESCUCHA, 0L)
+        val ventana = (hasta - System.currentTimeMillis()).coerceIn(0L, VENTANA_AL_SALIR_MS)
+        if (ventana > 0) {
+            withTimeoutOrNull(ventana) {
+                launch {
+                    while (puedePublicar()) {
+                        avisarChat()
+                        delay(INTERVALO_CHAT_MS)
+                    }
+                }
+                launch { fuente.mantenerMesa() }
+                novedadesDocumentales.collect(::avisarDocumentos)
+            }
+            return@coroutineScope Result.success()
+        }
+
+        val chat = async { avisarChat() }
         val documentos = async {
             consultar {
-                val fuente = DocumentoEnLineaRepository(
-                    applicationContext, RetrofitCatalogo.crearDocumentosEnLinea(servidor, configuracion)
-                ) {
-                    equipo.autorizacionDocumental(cuenta, vinculo.id)
-                }
                 fuente.actualizarMesa()
-                if (fuente.mesa.value != null && puedePublicar()) {
-                    val novedades = fuente.avisosDocumentales(vinculo.id).first()
-                    if (puedePublicar()) avisos.observarDocumentos(cuenta, novedades.map {
-                        it.copy(clave = "${vinculo.id}/${it.clave}")
-                    }, auth.lecturaAvisos(), vinculo.id)
-                }
+                avisarDocumentos(novedadesDocumentales.first())
             }
         }
         val reintentarChat = chat.await()
@@ -89,6 +117,8 @@ class AvisosWorker(context: Context, parametros: WorkerParameters) : CoroutineWo
     companion object {
         private const val PERIODICO = "avisos_equipo_periodicos"
         private const val AL_SALIR = "avisos_equipo_al_salir"
+        private const val FIN_DE_ESCUCHA = "fin_escucha"
+        private const val VENTANA_AL_SALIR_MS = 2 * 60_000L
         private val CON_RED = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
         fun programar(contexto: Context) {
@@ -101,8 +131,13 @@ class AvisosWorker(context: Context, parametros: WorkerParameters) : CoroutineWo
 
         fun programarAlSalir(contexto: Context) {
             val solicitud = OneTimeWorkRequestBuilder<AvisosWorker>()
-                .setInitialDelay(8, TimeUnit.SECONDS)
+                .setInputData(workDataOf(FIN_DE_ESCUCHA to System.currentTimeMillis() + VENTANA_AL_SALIR_MS))
                 .setConstraints(CON_RED)
+                .apply {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                    }
+                }
                 .build()
             WorkManager.getInstance(contexto).enqueueUniqueWork(AL_SALIR, ExistingWorkPolicy.REPLACE, solicitud)
         }

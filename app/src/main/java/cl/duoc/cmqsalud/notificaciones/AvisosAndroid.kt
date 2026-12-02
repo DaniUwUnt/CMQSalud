@@ -23,6 +23,8 @@ data class AperturaAviso(
 
 internal fun MensajeEquipo.claveChat() = "$autorId/$id"
 
+internal fun AvisoDocumental.claveDeEntrega() = "$clave/$fecha"
+
 internal fun mensajesEntrantes(
     mensajes: List<MensajeEquipo>, conocidos: Set<String>?, miembro: String
 ): List<MensajeEquipo> = if (conocidos == null) emptyList() else mensajes.filter {
@@ -67,13 +69,13 @@ class AvisosAndroid(context: Context) {
             val recientes = avisos.filter { it.fecha > fechaLeida }.sortedByDescending { it.fecha }.take(200)
             val clave = "documentos_$cuenta"
             val entregados = prefs.getStringSet(clave, emptySet()).orEmpty()
-            val nuevos = recientes.filterNot { it.clave in entregados }
+            val nuevos = recientes.filterNot { it.claveDeEntrega() in entregados }
             if (nuevos.isNotEmpty()) {
                 publicarDocumentos(cuenta, nuevos, miembro)
             } else if (recientes.isEmpty()) {
                 gestor.cancel(AVISO_DOCUMENTOS)
             }
-            val conocidos = (recientes.map(AvisoDocumental::clave) + entregados).distinct().take(200).toSet()
+            val conocidos = (recientes.map(AvisoDocumental::claveDeEntrega) + entregados).distinct().take(200).toSet()
             prefs.edit().putStringSet(clave, conocidos).apply()
         }
     }

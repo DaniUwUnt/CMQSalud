@@ -17,27 +17,26 @@ data class GestionDocumento(val fechaLimite: Long? = null, val contratoId: Int? 
         const val CONTRATO = "Contrato"
         const val ANEXO = "Anexo laboral"
         const val PERMISO = "Permiso"
-        const val DIAS_AVISO_CONTRATO = 30L
+        const val DIAS_AVISO_PLAZO = 30L
         private val diasPermitidos = LocalDate.of(1900, 1, 1).toEpochDay()..LocalDate.of(2100, 12, 31).toEpochDay()
         private val formato = DateTimeFormatter.ofPattern("dd/MM/yyyy")
 
         fun tituloPlazo(tipo: String) = when (tipo) {
             PERMISO -> "Fecha límite de revisión"
             CONTRATO -> "Vencimiento del contrato"
-            else -> null
+            else -> "Fecha de vencimiento".takeIf { TipoDocumental.entries.any { opcion -> opcion.nombre == tipo } }
         }
 
         fun mostrarFecha(dia: Long) = LocalDate.ofEpochDay(dia).format(formato)
 
-        fun contratosEnPlazos(documentos: List<Documento>, hoy: Long): List<Documento> =
-            documentos.filter { contratoEnPlazos(it, hoy) }
+        fun documentosEnPlazos(documentos: List<Documento>, hoy: Long): List<Documento> =
+            documentos.filter { documento ->
+                documento.deletedAt == null && !documento.soloEstado &&
+                    documento.fechaLimite?.let { it <= hoy + DIAS_AVISO_PLAZO } == true
+            }
                 .sortedWith(compareBy<Documento> { (it.fechaLimite ?: hoy) < hoy }
                     .thenBy { it.fechaLimite }
                     .thenBy { it.fechaCarga })
-
-        private fun contratoEnPlazos(documento: Documento, hoy: Long) =
-            documento.tipo == CONTRATO && documento.estado == ReglasRevision.APROBADO && documento.deletedAt == null &&
-                documento.fechaLimite?.let { it <= hoy + DIAS_AVISO_CONTRATO } == true
 
         fun estadoPlazo(dia: Long?, hoy: Long): String {
             if (dia == null) return "Sin fecha límite"
@@ -46,7 +45,7 @@ data class GestionDocumento(val fechaLimite: Long? = null, val contratoId: Int? 
                 dias < 0 -> "Vencido"
                 dias == 0L -> "Vence hoy"
                 dias == 1L -> "Vence en 1 día · ${mostrarFecha(dia)}"
-                dias <= DIAS_AVISO_CONTRATO -> "Vence en $dias días · ${mostrarFecha(dia)}"
+                dias <= DIAS_AVISO_PLAZO -> "Vence en $dias días · ${mostrarFecha(dia)}"
                 else -> "Vence el ${mostrarFecha(dia)}"
             }
         }

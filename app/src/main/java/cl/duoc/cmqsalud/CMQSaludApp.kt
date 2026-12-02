@@ -6,6 +6,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -16,7 +17,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.compose.rememberNavController
 import cl.duoc.cmqsalud.data.EquipoRepository
@@ -121,6 +121,7 @@ fun CMQSaludApp(
             factory = EquipoViewModelFactory(servicios.second, usuario.id)
         )
         val lifecycle = LocalLifecycleOwner.current.lifecycle
+        val cicloAplicacion = ProcessLifecycleOwner.get().lifecycle
         LaunchedEffect(lifecycle, equipo) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { equipo.mantenerPresencia() }
         }
@@ -134,7 +135,6 @@ fun CMQSaludApp(
         val cuentaDocumental = documentos.cuenta
         val idDocumental = cuentaDocumental?.id
         var notificacionesActivas by remember(usuario.id) { mutableStateOf(avisos.activos(usuario.id)) }
-        val usuarioActual by rememberUpdatedState(usuario)
         val configurarAvisos: (Boolean) -> Unit = { activo ->
             avisos.configurar(usuario.id, activo)
             notificacionesActivas = activo
@@ -142,12 +142,14 @@ fun CMQSaludApp(
 
         LaunchedEffect(lifecycle, equipo, usuario.id, notificacionesActivas, modeloDocumental, idDocumental) {
             lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                fun sigueEnSesion() = authViewModel.repository.sesionActual()?.id == usuario.id &&
+                    configuracion.leerUrl() == servidor
                 launch {
                     combine(equipo.compartido, equipo.chatVisible) { estado, visible -> estado to visible }
                         .collect { (estado, visible) ->
                             val miembro = estado.miembroId ?: return@collect
                             val grupo = estado.grupo ?: return@collect
-                            if (authViewModel.repository.sesionActual()?.id == usuario.id) {
+                            if (sigueEnSesion() && servicios.second.leerVinculo(usuario.id)?.id == miembro) {
                                 avisos.observarChat(usuario.id, miembro, grupo.mensajes, viendoChat = visible)
                             }
                         }
@@ -156,7 +158,8 @@ fun CMQSaludApp(
                     combine(modeloDocumental.avisosDocumentales(idDocumental), authViewModel.lecturaAvisos) { documentos, vistos ->
                         documentos to vistos
                     }.collect { (documentos, vistos) ->
-                        if (authViewModel.repository.sesionActual() == usuarioActual) {
+                        if (sigueEnSesion() &&
+                            (fuente == null || servicios.second.leerVinculo(usuario.id)?.id == miembro)) {
                             val conOrigen = if (fuente == null) documentos else documentos.map {
                                 it.copy(clave = "$miembro/${it.clave}")
                             }
@@ -166,7 +169,7 @@ fun CMQSaludApp(
                 }
             }
         }
-        DisposableEffect(lifecycle, contexto, servidor, usuario.id, miembro, notificacionesActivas) {
+        DisposableEffect(cicloAplicacion, contexto, servidor, usuario.id, miembro, notificacionesActivas) {
             if (miembro != null && notificacionesActivas) {
                 AvisosWorker.programar(contexto)
                 val observador = LifecycleEventObserver { _, evento ->
@@ -176,8 +179,8 @@ fun CMQSaludApp(
                         else -> Unit
                     }
                 }
-                lifecycle.addObserver(observador)
-                onDispose { lifecycle.removeObserver(observador) }
+                cicloAplicacion.addObserver(observador)
+                onDispose { cicloAplicacion.removeObserver(observador) }
             } else {
                 AvisosWorker.cancelar(contexto)
                 onDispose { }

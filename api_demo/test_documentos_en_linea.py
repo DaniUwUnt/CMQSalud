@@ -83,7 +83,12 @@ class DocumentosEnLineaTest(unittest.TestCase):
 
     def test_plazo_y_contrato_respetan_titular_y_compatibilidad(self):
         contrato = self.mesa.cargar(self.carga, dict(self.datos("Contrato"), gestion={"fechaLimite": 20800}))["id"]
-        anexo = self.mesa.cargar(self.carga, dict(self.datos("Anexo laboral"), gestion={"contratoId": contrato}))["id"]
+        anexo = self.mesa.cargar(
+            self.carga, dict(self.datos("Anexo laboral"), gestion={"contratoId": contrato, "fechaLimite": 20801})
+        )["id"]
+        certificado = self.mesa.cargar(
+            self.carga, dict(self.datos("Certificado"), gestion={"fechaLimite": 20802})
+        )["id"]
         otro_token, otro_id = self.unir("FUNCIONARIO", "Otra persona", "Operaciones")
         with self.assertRaises(ErrorEquipo):
             self.mesa.cargar(self.carga, dict(self.datos("Anexo laboral"), titularId=otro_id,
@@ -91,14 +96,17 @@ class DocumentosEnLineaTest(unittest.TestCase):
         self.assertEqual([], self.mesa.consultar(otro_token)["documentos"])
         self.assertEqual([], self.mesa.consultar(self.otro)["documentos"])
         with self.assertRaises(ErrorEquipo):
-            self.mesa.cargar(self.carga, dict(self.datos("Certificado"), gestion={"fechaLimite": 20800}))
+            self.mesa.cargar(self.carga, dict(self.datos("Certificado"), gestion={"fechaLimite": "20802"}))
         docs = {f["documento"]["id"]: f["documento"] for f in self.mesa.consultar(self.titular)["documentos"]}
         self.assertEqual(20800, docs[contrato]["fechaLimite"])
         self.assertEqual(contrato, docs[anexo]["contratoId"])
+        self.assertEqual(20801, docs[anexo]["fechaLimite"])
+        self.assertEqual(20802, docs[certificado]["fechaLimite"])
         self.mesa.actuar(self.carga, anexo, dict(accion="corregir", revision=docs[anexo]["fechaModificacion"],
                                                nombre="Nueva versión del anexo", descripcion="", adjuntos=[]))
         cambio, = self.mesa.consultar(self.rrhh)["cambios"]
         self.assertEqual(contrato, cambio["propuesta"]["contratoId"])
+        self.assertEqual(20801, cambio["propuesta"]["fechaLimite"])
 
     def test_historial_autorizado_no_se_trunca_en_cincuenta(self):
         for indice in range(53):
@@ -177,11 +185,14 @@ class DocumentosEnLineaTest(unittest.TestCase):
         self.accion("borrar")
         self.assertEqual([], self.mesa.consultar(self.rrhh)["documentos"])
         doc = self.datos("Licencia médica")
+        doc["gestion"] = {"fechaLimite": 20800}
         doc["descripcion"] = "Observación de prueba reservada"
         doc["adjuntos"] = [{"nombre": "prueba.pdf", "datos": b64encode(b"%PDF-prueba").decode()}]
         self.mesa.cargar(self.rrhh, doc)
         reducido = self.doc(self.jefe)
         self.assertTrue(reducido["soloEstado"])
+        self.assertIsNone(reducido["fechaLimite"])
+        self.assertEqual(20800, self.doc()["fechaLimite"])
         self.assertEqual("", reducido["descripcion"])
         self.assertEqual([], reducido["adjuntos"])
         self.assertEqual([], self.mesa.consultar(self.jefe)["historial"])
