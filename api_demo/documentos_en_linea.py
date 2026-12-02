@@ -244,7 +244,7 @@ class DocumentosEnLinea:
         asegurar(isinstance(valores, dict), "Revisa los datos del plazo y contrato.", HTTPStatus.BAD_REQUEST)
         plazo = valores.get("fechaLimite")
         contrato_id = valores.get("contratoId")
-        asegurar(plazo is None or (tipo in {PERMISO, "Contrato"} and type(plazo) is int and plazo in DIAS_FECHA),
+        asegurar(plazo is None or (tipo in TIPOS and type(plazo) is int and plazo in DIAS_FECHA),
                  "Revisa la fecha del documento.", HTTPStatus.BAD_REQUEST)
         asegurar(contrato_id is None or (tipo == "Anexo laboral" and type(contrato_id) is int and 0 < contrato_id < 2**31),
                  "Selecciona un contrato válido para el anexo laboral.",
@@ -448,7 +448,7 @@ class DocumentosEnLinea:
             cambios = []
             if alcance == "estado":
                 doc = dict(doc, nombre=LICENCIA, descripcion="", adjuntos=[], observacionRevision="",
-                           revisadoPor=None, fechaRevision=None, soloEstado=True)
+                           revisadoPor=None, fechaRevision=None, fechaLimite=None, soloEstado=True)
             elif doc["deletedAt"] is None:
                 completos.add(doc["id"])
                 activos.add(doc["id"])

@@ -88,10 +88,11 @@ fun SeguimientoScreen(
     val correcciones by documentos.seguimiento.collectAsStateWithLifecycle(initialValue = emptyList())
     val decisiones by documentos.decisionesDocumento.collectAsStateWithLifecycle(initialValue = emptyList())
     val disponibles by documentos.documentos.collectAsStateWithLifecycle(initialValue = emptyList())
-    val puedeVerPlazos = rol in setOf(RolDemo.JEFATURA, RolDemo.RECURSOS_HUMANOS)
+    val puedeRevisar = rol in setOf(RolDemo.JEFATURA, RolDemo.RECURSOS_HUMANOS)
+    val puedeVerPlazos = rol != RolDemo.ADMINISTRADOR
     val secciones = SeccionSeguimiento.entries.filter { it != SeccionSeguimiento.PLAZOS || puedeVerPlazos }
     var seccion by rememberSaveable {
-        mutableStateOf(if (puedeVerPlazos) SeccionSeguimiento.REVISAR else SeccionSeguimiento.MOVIMIENTOS)
+        mutableStateOf(if (puedeRevisar) SeccionSeguimiento.REVISAR else SeccionSeguimiento.MOVIMIENTOS)
     }
     var busqueda by rememberSaveable { mutableStateOf("") }
     var periodoHistorial by rememberSaveable { mutableStateOf<Pair<Long, Long>?>(null) }
@@ -231,38 +232,24 @@ fun SeguimientoScreen(
                     }
                     SeccionSeguimiento.PLAZOS -> {
                         val hoy = LocalDate.now().toEpochDay()
-                        val candidatos = when (rol) {
-                            RolDemo.JEFATURA -> disponibles.filter {
-                                it.tipo == GestionDocumento.PERMISO && it.estado == ReglasRevision.PENDIENTE &&
-                                    documentos.puedeRevisar(it)
-                            }.sortedWith(compareBy({ it.fechaLimite ?: Long.MAX_VALUE }, { it.fechaCarga }))
-                            RolDemo.RECURSOS_HUMANOS -> GestionDocumento.contratosEnPlazos(disponibles, hoy)
-                            else -> emptyList()
-                        }
+                        val candidatos = if (puedeVerPlazos) GestionDocumento.documentosEnPlazos(disponibles, hoy)
+                            else emptyList()
                         val visibles = candidatos.filter {
-                            val fechaPlazo = it.fechaLimite?.let { dia ->
-                                LocalDate.ofEpochDay(dia).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
-                            } ?: it.fechaCarga
+                            val fechaPlazo = LocalDate.ofEpochDay(checkNotNull(it.fechaLimite))
+                                .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
                             filtro.coincideNombre(it.nombre, it.funcionario) && filtro.coincideFecha(fechaPlazo)
-                        }
-                        if (rol == RolDemo.RECURSOS_HUMANOS) item {
-                            Text("Contratos aprobados",
-                                style = MaterialTheme.typography.labelLarge)
                         }
                         if (visibles.isEmpty()) item { Text(vacio) }
                         val grupos = visibles.groupBy { documento ->
-                            when {
-                                rol != RolDemo.RECURSOS_HUMANOS -> null
-                                (documento.fechaLimite ?: hoy) < hoy -> "Vencidos"
-                                else -> "Por vencer · Próximos ${GestionDocumento.DIAS_AVISO_CONTRATO} días"
-                            }
+                            if (checkNotNull(documento.fechaLimite) < hoy) "Vencidos"
+                            else "Por vencer · Próximos ${GestionDocumento.DIAS_AVISO_PLAZO} días"
                         }
                         grupos.forEach { (grupo, registros) ->
-                            if (grupo != null) item { Text(grupo, style = MaterialTheme.typography.titleMedium) }
+                            item { Text(grupo, style = MaterialTheme.typography.titleMedium) }
                             items(registros, key = { "plazo_${it.id}" }) { documento ->
                                 RegistroSeguimiento(documento.nombre,
                                     "${documento.tipo} · ${GestionDocumento.estadoPlazo(documento.fechaLimite, hoy)}",
-                                    documento.funcionario, abrir = { onDocumento(documento.id) })
+                                    "${documento.funcionario} · ${documento.estado}", abrir = { onDocumento(documento.id) })
                             }
                         }
                     }

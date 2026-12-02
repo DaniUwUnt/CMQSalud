@@ -3,7 +3,9 @@ package cl.duoc.cmqsalud
 import cl.duoc.cmqsalud.model.Documento
 import cl.duoc.cmqsalud.model.GestionDocumento
 import cl.duoc.cmqsalud.model.ReglasRevision
+import cl.duoc.cmqsalud.model.TipoDocumental
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Test
 import java.time.LocalDate
 
@@ -11,23 +13,31 @@ class GestionDocumentoTest {
     private val hoy = LocalDate.of(2026, 11, 29).toEpochDay()
 
     @Test
-    fun priorizaContratosVigentesEIncluyeElDiaTreinta() {
-        val contratos = listOf(
-            contrato("Vencido", hoy - 20),
-            contrato("En 30 días", hoy + 30),
-            contrato("Fuera del plazo", hoy + 31),
-            contrato("Mañana", hoy + 1),
-            contrato("Hoy", hoy),
-            contrato("Pendiente", hoy + 3).copy(estado = ReglasRevision.PENDIENTE),
-            contrato("Rechazado", hoy + 3).copy(estado = ReglasRevision.RECHAZADO),
-            contrato("En papelera", hoy + 3).copy(deletedAt = 10L),
-            contrato("Sin fecha", null),
-            contrato("Permiso", hoy + 3).copy(tipo = GestionDocumento.PERMISO)
+    fun incluyeVencidosYProximosTreintaDiasDeDistintosTiposYEstados() {
+        val documentos = listOf(
+            documento("Anexo vencido", hoy - 20, GestionDocumento.ANEXO),
+            documento("Certificado en 30 días", hoy + 30, "Certificado").copy(estado = ReglasRevision.PENDIENTE),
+            documento("Fuera del plazo", hoy + 31),
+            documento("Contrato mañana", hoy + 1),
+            documento("Permiso hoy", hoy, GestionDocumento.PERMISO),
+            documento("Licencia con acceso completo", hoy + 2, "Licencia médica"),
+            documento("Licencia de solo estado", hoy + 2, "Licencia médica").also { it.soloEstado = true },
+            documento("En papelera", hoy + 3).copy(deletedAt = 10L),
+            documento("Sin fecha", null)
         )
 
-        val plazos = GestionDocumento.contratosEnPlazos(contratos, hoy)
+        val plazos = GestionDocumento.documentosEnPlazos(documentos, hoy)
 
-        assertEquals(listOf("Hoy", "Mañana", "En 30 días", "Vencido"), plazos.map { it.nombre })
+        assertEquals(listOf("Permiso hoy", "Contrato mañana", "Licencia con acceso completo",
+            "Certificado en 30 días", "Anexo vencido"), plazos.map { it.nombre })
+    }
+
+    @Test
+    fun todoTipoRegistrableAdmiteFechaEnElFormularioYEnElGuardado() {
+        TipoDocumental.registrables.forEach { tipo ->
+            assertNotNull(GestionDocumento.tituloPlazo(tipo.nombre))
+            GestionDocumento(fechaLimite = hoy).validar(tipo.nombre)
+        }
     }
 
     @Test
@@ -38,9 +48,9 @@ class GestionDocumentoTest {
         assertEquals("Vencido", GestionDocumento.estadoPlazo(hoy - 1, hoy))
     }
 
-    private fun contrato(nombre: String, fecha: Long?) = Documento(
+    private fun documento(nombre: String, fecha: Long?, tipo: String = GestionDocumento.CONTRATO) = Documento(
         nombre = nombre,
-        tipo = GestionDocumento.CONTRATO,
+        tipo = tipo,
         funcionario = "Titular de prueba",
         estado = ReglasRevision.APROBADO,
         fechaLimite = fecha

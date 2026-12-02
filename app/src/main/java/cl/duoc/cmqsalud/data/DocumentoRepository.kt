@@ -159,7 +159,7 @@ class DocumentoRepository(
         Acceso.ESTADO -> documento.copy(
             nombre = "Licencia médica", descripcion = "", adjuntoUri = null, adjuntoNombre = null,
             adjuntos = emptyList(),
-            observacionRevision = "", revisadoPor = null, fechaRevision = null
+            observacionRevision = "", revisadoPor = null, fechaRevision = null, fechaLimite = null
         ).also { it.soloEstado = true }
     }
 

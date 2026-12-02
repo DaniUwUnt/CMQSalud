@@ -16,6 +16,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import retrofit2.HttpException
 
+internal const val INTERVALO_CHAT_MS = 2_000L
+
 class EquipoRepository(
     context: Context,
     private val auth: AuthRepository,

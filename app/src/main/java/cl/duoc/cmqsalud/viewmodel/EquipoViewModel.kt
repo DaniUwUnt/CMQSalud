@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import cl.duoc.cmqsalud.data.EquipoRepository
+import cl.duoc.cmqsalud.data.INTERVALO_CHAT_MS
 import cl.duoc.cmqsalud.data.remote.EnvioEquipo
 import cl.duoc.cmqsalud.data.remote.GrupoEquipo
 import cl.duoc.cmqsalud.data.remote.PerfilEquipoRemoto
@@ -93,7 +94,7 @@ class EquipoViewModel(
                             }
                         }
                     }
-                    delay(2_500)
+                    delay(INTERVALO_CHAT_MS)
                 }
             } finally {
                 _compartido.update { if (it.miembroId == registro.id) it.copy(sinConexion = true) else it }
