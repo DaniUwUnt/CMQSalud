@@ -60,6 +60,7 @@ class DocumentosEnLineaTest(unittest.TestCase):
         self.assertTrue(ficha["revisar"])
         self.assertEqual("CREACIÓN", cambio["historial"][0]["accion"])
         doc = self.doc(self.titular)
+        self.assertEqual(len(pdf), doc["adjuntos"][0]["bytes"])
         archivo = int(doc["adjuntos"][0]["uri"].rsplit("/", 1)[1])
         self.assertEqual((pdf, "application/pdf"), self.mesa.descargar(self.titular, doc["id"], archivo))
         self.assertEqual([], self.mesa.consultar(self.otro)["documentos"])

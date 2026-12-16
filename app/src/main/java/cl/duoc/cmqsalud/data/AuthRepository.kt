@@ -1,5 +1,8 @@
 package cl.duoc.cmqsalud.data
 
+import cl.duoc.cmqsalud.data.remote.AccesoEquipo
+import cl.duoc.cmqsalud.data.remote.modeloDispositivo
+import cl.duoc.cmqsalud.model.LecturaAvisos
 import android.content.Context
 import android.content.SharedPreferences
 import android.net.Uri
@@ -510,6 +513,26 @@ class AuthRepository(context: Context) {
         })
     }
 
+    private fun CuentaParaEquipo.huellaPublicacion(): String {
+        val datos = JSONArray(listOf(id, correo, nombre, cargo, rol, unidad, accesoSensible, habilitada, salt, claveHash))
+        return Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(datos.toString().encodeToByteArray()))
+    }
+
+    // Se compara contra la instantánea que el servidor confirmó, no contra el estado actual del formulario.
+    internal fun confirmarPublicacion(servidor: String, lote: CuentasParaEquipo) {
+        val editor = preferences.edit()
+        lote.cuentas.forEach { editor.putString("publicada/$servidor/${it.id}", it.huellaPublicacion()) }
+        editor.apply()
+    }
+
+    @Synchronized
+    internal fun publicacionesPendientes(admin: String, servidor: String): Set<String> {
+        if (servidor.isBlank() || !esAdministradorActivo(admin)) return emptySet()
+        return cuentasParaEquipo(admin, ConfiguracionServidor.esSalaPublicaDePrueba(servidor)).cuentas
+            .filter { preferences.getString("publicada/$servidor/${it.id}", null) != it.huellaPublicacion() }
+            .mapTo(mutableSetOf()) { it.correo }
+    }
+
     private fun correoFicticio(correo: String): Boolean {
         val usuario = correo.substringBeforeLast('@', "")
         if (usuario.isBlank() || '@' in usuario) return false
@@ -725,15 +748,47 @@ class AuthRepository(context: Context) {
     }
 
     @Synchronized
-    fun lecturaAvisos(): Long = sesionActual()?.let {
-        preferences.getLong("avisos_vistos_${it.id}", 0L)
-    } ?: 0L
+    fun lecturaAvisos(): LecturaAvisos = sesionActual()?.let {
+        LecturaAvisos(preferences.getLong("avisos_vistos_${it.id}", 0L),
+            preferences.getStringSet("avisos_individuales_${it.id}", null).orEmpty())
+    } ?: LecturaAvisos()
 
     @Synchronized
-    fun marcarAvisosVistos() {
-        val usuario = sesionActual() ?: return
-        preferences.edit().putLong("avisos_vistos_${usuario.id}", System.currentTimeMillis()).apply()
+    fun marcarAvisoVisto(cuenta: String, identidad: String) {
+        if (sesionActual()?.id != cuenta) return
+        val clave = "avisos_individuales_$cuenta"
+        val previos = preferences.getStringSet(clave, null).orEmpty()
+        if (identidad in previos) return
+        preferences.edit().putStringSet(clave, previos + identidad).apply()
         refrescar()
+    }
+
+    @Synchronized
+    internal fun anotarIngreso(metodo: String) {
+        val usuario = sesionActual() ?: return
+        val clave = "ingresos_${usuario.id}"
+        val accesos = JSONArray().put(JSONObject().put("fecha", System.currentTimeMillis())
+            .put("dispositivo", "${modeloDispositivo()} · $metodo"))
+        historialLocal().take(19).forEach {
+            accesos.put(JSONObject().put("fecha", it.fecha).put("dispositivo", it.dispositivo))
+        }
+        preferences.edit().putString(clave, accesos.toString()).apply()
+    }
+
+    @Synchronized
+    internal fun historialLocal(): List<AccesoEquipo> {
+        val usuario = sesionActual() ?: return emptyList()
+        val registros = runCatching { JSONArray(preferences.getString("ingresos_${usuario.id}", "[]")) }
+            .getOrNull() ?: return emptyList()
+        return elementos(registros).map { AccesoEquipo(it.optLong("fecha"), it.optString("dispositivo")) }
+    }
+
+    internal suspend fun historialEquipo(id: String, origen: String, api: EquipoApiService): List<AccesoEquipo> {
+        val vinculo = withContext(Dispatchers.IO) { vinculos.leer(id, origen) } ?: return emptyList()
+        check(sesionActual()?.id == id)
+        val accesos = api.historial("Bearer ${vinculo.token}")
+        check(sesionActual()?.id == id)
+        return accesos
     }
 
     private fun cargarAuditoria(): JSONArray = try {

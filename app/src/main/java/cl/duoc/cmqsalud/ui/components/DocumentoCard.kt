@@ -1,5 +1,6 @@
 package cl.duoc.cmqsalud.ui.components
 
+import cl.duoc.cmqsalud.ui.theme.temaOscuro
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -31,13 +32,14 @@ fun DocumentoCard(
     documento: Documento,
     onClick: () -> Unit
 ) {
+    val oscuro = temaOscuro()
     val (fondoTarjeta, fondoEtiqueta, colorEstado) = when (documento.estado.trim().lowercase()) {
-        "aprobado" -> Triple(
+        "aprobado" -> if (oscuro) Triple(Color(0xFF173B32), Color(0xFF235541), Color(0xFFAAF3C8)) else Triple(
             Color(0xFFE4F5E9), // verde suave, legible en fondos claros
             Color(0xFFC7EBD2),
             Color(0xFF205B39)
         )
-        "rechazado" -> Triple(
+        "rechazado" -> if (oscuro) Triple(Color(0xFF482632), Color(0xFF62303F), Color(0xFFFFD7DC)) else Triple(
             Color(0xFFFCE8EA), // rojo suave; no saturar la pantalla
             Color(0xFFF5CED3),
             Color(0xFF922E3B)
@@ -78,6 +80,7 @@ fun DocumentoCard(
                     labelColor = colorEstado
                 )
             )
+            if (documento.fechaLimite != null) IndicadorPlazo(documento, diaActual())
             Text(
                 "Fecha de creación: ${formatoFechaCreacion(documento.fechaCarga)}",
                 style = MaterialTheme.typography.labelSmall,

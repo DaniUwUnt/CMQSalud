@@ -1,6 +1,8 @@
 # CMQ Salud
 
-## Entrega EV3 · 1.12.7-ev3
+## CMQ Salud 1.13.0-ev3
+
+[Guía de la versión 1.13.0](docs/MEJORAS_1_13.md) · Panel interactivo, vencimientos, lectura individual, informes PDF y preferencias de accesibilidad.
 
 CMQ Salud es un piloto académico de gestión documental para el Área Salud. Incluye cuentas con cinco perfiles, documentos y adjuntos, revisión con historial, papelera, avisos y un chat de equipo. La sala de demostración conecta los teléfonos mediante una URL y una invitación por cuenta.
 

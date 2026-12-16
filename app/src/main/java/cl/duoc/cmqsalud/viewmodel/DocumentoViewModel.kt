@@ -78,9 +78,7 @@ class DocumentoViewModel(private val repository: FuenteDocumental) : ViewModel()
     }
 
     fun onTipoChange(valor: String) = modificarFormulario {
-        it.copy(tipo = valor, errores = it.errores.copy(tipo = null), guardadoExitoso = false,
-            fechaLimite = it.fechaLimite.takeIf { _ -> valor == it.tipo },
-            contratoId = it.contratoId.takeIf { _ -> valor == GestionDocumento.ANEXO })
+        it.cambiarTipo(valor)
     }
 
     fun onFechaLimiteChange(dia: Long?) = modificarFormulario { it.copy(fechaLimite = dia, errorGuardado = null) }

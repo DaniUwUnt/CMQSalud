@@ -25,8 +25,8 @@ internal data class ReferenciaAdjuntoEnLinea(val documento: Int, val archivo: In
 }
 
 internal object ArchivosEnLinea {
-    private const val MAX_ADJUNTOS = 8
-    private const val MAX_BYTES = 8 * 1024 * 1024
+    const val MAX_ADJUNTOS = 8
+    const val MAX_BYTES = 8 * 1024 * 1024
 
     fun preparar(contexto: Context, archivos: List<AdjuntoDocumento>, documentoId: Int? = null): List<AdjuntoCargaEnLinea> {
         require(archivos.size <= MAX_ADJUNTOS) { "Puedes guardar hasta 8 adjuntos." }

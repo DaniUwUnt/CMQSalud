@@ -384,7 +384,16 @@ fun EquipoScreen(viewModel: EquipoViewModel, onConfigurarServidor: () -> Unit) {
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                             visualTransformation = PasswordVisualTransformation())
                     }
-                    accion.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    accion.error?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error)
+                        if (viewModel.accesoDirecto && it.contains("invitación", ignoreCase = true)) {
+                            TextButton(onClick = {
+                                mostrarIngreso = false
+                                viewModel.limpiarError()
+                                onConfigurarServidor()
+                            }) { Text("Cambiar invitación") }
+                        }
+                    }
                     if (!viewModel.accesoDirecto) {
                         TextButton(enabled = !accion.ejecutando, onClick = {
                             porInvitacion = !porInvitacion

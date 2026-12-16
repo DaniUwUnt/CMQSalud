@@ -544,6 +544,48 @@ class Hito2InstrumentedTest {
     }
 
     @Test
+    fun publicacionSoloConfirmaElLoteEnviadoALaSalaCorrespondiente() = enMemoria { auth, _, _ ->
+        crearCuentas(auth)
+        val url = "https://prueba.cmq.test/"
+        val primero = auth.cuentasParaEquipo(SOPORTE)
+        auth.confirmarPublicacion(url, primero)
+        assertTrue(auth.publicacionesPendientes(SOPORTE, url).isEmpty())
+        assertNull(auth.cambiarEstado(SOPORTE, RRHH, false))
+        auth.confirmarPublicacion(url, primero)
+        assertEquals(setOf(RRHH), auth.publicacionesPendientes(SOPORTE, url))
+        auth.confirmarPublicacion(url, auth.cuentasParaEquipo(SOPORTE))
+        assertTrue(auth.publicacionesPendientes(SOPORTE, url).isEmpty())
+        assertEquals(6, auth.publicacionesPendientes(SOPORTE, "https://otra.cmq.test/").size)
+    }
+
+    @Test
+    fun historialYLecturaIndividualSeSeparanPorCuenta() = enMemoria { auth, _, _ ->
+        crearCuentas(auth)
+        val admin = requireNotNull(auth.sesionActual()).id
+        auth.anotarIngreso("Local")
+        auth.marcarAvisoVisto(admin, "movimiento-1/100")
+        ingresar(auth, MARTA)
+        auth.marcarAvisoVisto(admin, "movimiento-2/100")
+        assertTrue(auth.historialLocal().isEmpty())
+        assertTrue(auth.lecturaAvisos().vistos.isEmpty())
+        ingresar(auth, SOPORTE)
+        assertEquals(setOf("movimiento-1/100"), auth.lecturaAvisos().vistos)
+        assertEquals(1, auth.historialLocal().size)
+    }
+
+    @Test
+    fun informeConTreceDocumentosGeneraDosPaginas() {
+        val archivo = File.createTempFile("cmq-ensayo", ".pdf", context.cacheDir)
+        try {
+            val docs = List(13) { documento("Certificado $it", "Certificado", "Ensayo").copy(id = it + 1) }
+            archivo.outputStream().use { cl.duoc.cmqsalud.data.escribirInforme(docs, it, false) }
+            val descriptor = android.os.ParcelFileDescriptor.open(archivo, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+            val pdf = android.graphics.pdf.PdfRenderer(descriptor)
+            try { assertEquals(2, pdf.pageCount) } finally { pdf.close() }
+        } finally { archivo.delete() }
+    }
+
+    @Test
     fun prepararEscenarioVideo() {
         assumeTrue(InstrumentationRegistry.getArguments().getString("cmqDemo") == "si")
         val auth = AuthRepository(context)

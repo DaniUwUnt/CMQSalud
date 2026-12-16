@@ -81,7 +81,7 @@ fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrir
     var editarDatos by remember { mutableStateOf<CuentaAdministrable?>(null) }
     var publicarCuentas by remember { mutableStateOf(false) }
 
-    LaunchedEffect(autenticacion.usuario?.correo) { viewModel.actualizarCuentasAdmin() }
+    LaunchedEffect(autenticacion.usuario?.correo, servidor) { viewModel.actualizarCuentasAdmin() }
     val correoActual = autenticacion.usuario?.correo
     val cuentas = admin.cuentas.filter {
         busqueda.isBlank() || it.nombre.contains(busqueda, ignoreCase = true) ||
@@ -127,6 +127,12 @@ fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrir
             item {
                 Button(onClick = onCrearCuenta, modifier = Modifier.fillMaxWidth()) { Text("Crear cuenta") }
                 if (servidor.isNotBlank()) {
+                    if (admin.pendientes.isNotEmpty()) {
+                        Text("Pendientes de publicar · ${admin.pendientes.size}", style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 10.dp))
+                        Text("Los bloqueos y permisos se aplican en la sala cuando el servidor confirma la publicación.",
+                            style = MaterialTheme.typography.bodySmall)
+                    }
                     OutlinedButton(onClick = { publicarCuentas = true }, enabled = !admin.procesando,
                         modifier = Modifier.fillMaxWidth()) { Text("Publicar cuentas en Equipo") }
                 }
@@ -175,6 +181,7 @@ fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrir
             items(cuentas, key = { it.correo }) { cuenta ->
                 CuentaAdminCard(
                     cuenta = cuenta,
+                    pendiente = cuenta.correo in admin.pendientes,
                     esPropia = cuenta.correo == correoActual,
                     procesando = admin.procesando,
                     onAccion = { confirmacion = ConfirmacionAdmin(cuenta, it) },
@@ -392,6 +399,7 @@ private fun ResumenAdmin(etiqueta: String, valor: Int, modifier: Modifier = Modi
 @Composable
 private fun CuentaAdminCard(
     cuenta: CuentaAdministrable,
+    pendiente: Boolean,
     esPropia: Boolean,
     procesando: Boolean,
     onAccion: (AccionAdmin) -> Unit,
@@ -426,6 +434,8 @@ private fun CuentaAdminCard(
                 EtiquetaCuenta(if (cuenta.habilitada) "Habilitada" else "Bloqueada")
                 if (esPropia) EtiquetaCuenta("Tú")
             }
+            if (pendiente) Text("Pendiente de publicar en Equipo", color = MaterialTheme.colorScheme.primary,
+                style = MaterialTheme.typography.labelMedium)
             if (cuenta.cargo.isNotBlank()) Text(cuenta.cargo, style = MaterialTheme.typography.bodyMedium)
             if (esPropia) {
                 Text("Tu correo y tus permisos están protegidos.",

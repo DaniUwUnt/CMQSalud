@@ -233,7 +233,7 @@ class DocumentosEnLinea:
                 id_archivo = cursor.lastrowid
             total += cantidad
             asegurar(total <= MAX_BYTES, "Los adjuntos superan 8 MB en total.", HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
-            adjuntos.append({"nombre": nombre_archivo, "uri": f"cmq-doc://{doc_id}/{id_archivo}"})
+            adjuntos.append({"nombre": nombre_archivo, "bytes": cantidad, "uri": f"cmq-doc://{doc_id}/{id_archivo}"})
         return {"nombre": nombre, "descripcion": descripcion, "adjuntos": adjuntos}
 
     def gestion(self, db, actor, titular_id, tipo, datos, vigente=None):

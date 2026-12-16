@@ -99,6 +99,8 @@ def crear_handler(
                 match self.command, ruta:
                     case "GET", "/equipo":
                         self.enviar(HTTPStatus.OK, equipo.consultar(autorizacion))
+                    case "GET", "/equipo/sesiones":
+                        self.enviar(HTTPStatus.OK, cuentas.historial(autorizacion))
                     case "POST", "/equipo/sesiones":
                         resultado = cuentas.iniciar_sesion(self.leer_json(65_536))
                         if "vinculo" in resultado:

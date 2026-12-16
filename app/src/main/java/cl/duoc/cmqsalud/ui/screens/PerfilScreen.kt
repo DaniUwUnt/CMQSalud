@@ -1,5 +1,11 @@
 package cl.duoc.cmqsalud.ui.screens
 
+import cl.duoc.cmqsalud.data.remote.AccesoEquipo
+import java.text.DateFormat
+import java.util.Date
+import cl.duoc.cmqsalud.ui.theme.PreferenciasVisuales
+import cl.duoc.cmqsalud.ui.theme.Tema
+import cl.duoc.cmqsalud.ui.theme.Tamano
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -138,6 +144,8 @@ fun PerfilScreen(
                     },
                     onBloquear = viewModel::cerrarSesion
                 )
+                AjustesApariencia()
+                HistorialAccesos(viewModel, rolEquipo != null)
             }
             OutlinedButton(
                 onClick = onCerrarSesion,
@@ -413,4 +421,81 @@ private fun EditarContactoDialog(
         },
         dismissButton = { TextButton(enabled = !procesando, onClick = onCerrar) { Text("Cancelar") } }
     )
+}
+
+@Composable
+private fun AjustesApariencia() {
+    val ajustes = PreferenciasVisuales.current
+    var menu by remember { mutableStateOf("") }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            Text("Apariencia", style = MaterialTheme.typography.titleMedium)
+            Box {
+                TextButton(onClick = { menu = "tema" }) { Text("Tema · ${ajustes.tema.titulo}") }
+                DropdownMenu(expanded = menu == "tema", onDismissRequest = { menu = "" }) {
+                    Tema.entries.forEach { tema ->
+                        DropdownMenuItem(text = { Text(tema.titulo) }, onClick = {
+                            menu = ""
+                            ajustes.guardar(tema, ajustes.tamano)
+                        })
+                    }
+                }
+            }
+            Box {
+                TextButton(onClick = { menu = "texto" }) { Text("Tamaño del texto · ${ajustes.tamano.titulo}") }
+                DropdownMenu(expanded = menu == "texto", onDismissRequest = { menu = "" }) {
+                    Tamano.entries.forEach { tamano ->
+                        DropdownMenuItem(text = { Text(tamano.titulo) }, onClick = {
+                            menu = ""
+                            ajustes.guardar(ajustes.tema, tamano)
+                        })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistorialAccesos(modelo: AuthViewModel, conectado: Boolean) {
+    var mostrar by rememberSaveable { mutableStateOf(false) }
+    OutlinedButton(onClick = { mostrar = true }, modifier = Modifier.fillMaxWidth()) {
+        Text("Sesiones y dispositivos")
+    }
+    if (!mostrar) return
+    var grupo by remember(conectado) { mutableStateOf(conectado) }
+    var accesos by remember { mutableStateOf<List<AccesoEquipo>?>(null) }
+    var error by remember { mutableStateOf(false) }
+    LaunchedEffect(grupo) {
+        error = false
+        accesos = null
+        try {
+            accesos = if (grupo) modelo.historialEquipo() else modelo.historialLocal()
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (_: Exception) { error = true }
+    }
+    AlertDialog(onDismissRequest = { mostrar = false }, title = { Text("Sesiones y dispositivos") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (conectado) TextButton(onClick = { grupo = !grupo }) {
+                    Text(if (grupo) "Ver este celular" else "Ver ingresos de la sala")
+                }
+                Text(if (grupo) "Mis últimos 20 ingresos a la sala" else "Mis últimos 20 ingresos en este celular",
+                    style = MaterialTheme.typography.labelLarge)
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    when {
+                        error -> Text("No se pudo consultar el historial. Comprueba la conexión y la versión del servidor.")
+                        accesos == null -> Text("Consultando…")
+                        accesos.isNullOrEmpty() -> Text("Aún no hay ingresos guardados desde esta actualización.")
+                        else -> accesos.orEmpty().forEach { ingreso ->
+                            Column {
+                                Text(ingreso.dispositivo, style = MaterialTheme.typography.titleSmall)
+                                Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+                                    .format(Date(ingreso.fecha)), style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+        }, confirmButton = { TextButton(onClick = { mostrar = false }) { Text("Cerrar") } })
 }

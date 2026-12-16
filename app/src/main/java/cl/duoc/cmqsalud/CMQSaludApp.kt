@@ -160,18 +160,15 @@ fun CMQSaludApp(
                     }.collect { (documentos, vistos) ->
                         if (sigueEnSesion() &&
                             (fuente == null || servicios.second.leerVinculo(usuario.id)?.id == miembro)) {
-                            val conOrigen = if (fuente == null) documentos else documentos.map {
-                                it.copy(clave = "$miembro/${it.clave}")
-                            }
-                            avisos.observarDocumentos(usuario.id, conOrigen, vistos, miembro.takeIf { fuente != null })
+                            avisos.observarDocumentos(usuario.id, documentos, vistos, miembro.takeIf { fuente != null })
                         }
                     }
                 }
             }
         }
         DisposableEffect(cicloAplicacion, contexto, servidor, usuario.id, miembro, notificacionesActivas) {
+            if (notificacionesActivas) AvisosWorker.programar(contexto) else AvisosWorker.cancelar(contexto)
             if (miembro != null && notificacionesActivas) {
-                AvisosWorker.programar(contexto)
                 val observador = LifecycleEventObserver { _, evento ->
                     when (evento) {
                         Lifecycle.Event.ON_START -> AvisosWorker.cancelarAlVolver(contexto)
@@ -182,7 +179,7 @@ fun CMQSaludApp(
                 cicloAplicacion.addObserver(observador)
                 onDispose { cicloAplicacion.removeObserver(observador) }
             } else {
-                AvisosWorker.cancelar(contexto)
+                AvisosWorker.cancelarAlVolver(contexto)
                 onDispose { }
             }
         }

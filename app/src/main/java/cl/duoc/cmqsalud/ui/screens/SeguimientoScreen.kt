@@ -1,5 +1,8 @@
 package cl.duoc.cmqsalud.ui.screens
 
+import cl.duoc.cmqsalud.model.LecturaAvisos
+import cl.duoc.cmqsalud.ui.components.IndicadorPlazo
+import cl.duoc.cmqsalud.ui.components.diaActual
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -36,7 +39,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +70,7 @@ import java.util.Date
 private enum class SeccionSeguimiento(val etiqueta: String, val vacio: String) {
     REVISAR("Por revisar", "No tienes documentos por revisar."),
     PLAZOS("Plazos", "No hay documentos con plazos para atender."),
+    AVISOS("Avisos", "No tienes avisos."),
     MOVIMIENTOS("Movimientos", "Todavía no hay movimientos de documentos."),
     CORRECCIONES("Correcciones", "Todavía no hay correcciones documentales."),
     RESULTADOS("Resultados", "Todavía no hay decisiones sobre tus documentos.")
@@ -77,6 +80,7 @@ private enum class SeccionSeguimiento(val etiqueta: String, val vacio: String) {
 @Composable
 fun SeguimientoScreen(
     cuenta: String,
+    idDocumental: String,
     rol: RolDemo,
     authViewModel: AuthViewModel,
     documentos: DocumentoViewModel,
@@ -94,11 +98,19 @@ fun SeguimientoScreen(
     var seccion by rememberSaveable {
         mutableStateOf(if (puedeRevisar) SeccionSeguimiento.REVISAR else SeccionSeguimiento.MOVIMIENTOS)
     }
-    var busqueda by rememberSaveable { mutableStateOf("") }
-    var periodoHistorial by rememberSaveable { mutableStateOf<Pair<Long, Long>?>(null) }
-    var periodoPlazos by rememberSaveable { mutableStateOf<Pair<Long, Long>?>(null) }
+    val avisos by remember(documentos, idDocumental) { documentos.avisosDocumentales(idDocumental) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val lectura by authViewModel.lecturaAvisos.collectAsStateWithLifecycle(initialValue = LecturaAvisos())
+    val noLeidos = avisos.count(lectura::pendiente)
+    val hoy = diaActual()
+    var calendario by rememberSaveable { mutableStateOf(false) }
+    var mes by rememberSaveable { mutableStateOf(LocalDate.ofEpochDay(hoy).withDayOfMonth(1).toEpochDay()) }
+    var diaElegido by rememberSaveable { mutableStateOf<Long?>(null) }
+    val consultas = SeccionSeguimiento.entries.map { rememberSaveable { mutableStateOf("") } }
+    val rangos = SeccionSeguimiento.entries.map { rememberSaveable { mutableStateOf<Pair<Long, Long>?>(null) } }
+    var busqueda by consultas[seccion.ordinal]
+    var periodo by rangos[seccion.ordinal]
     var elegirFechas by rememberSaveable { mutableStateOf(false) }
-    val periodo = if (seccion == SeccionSeguimiento.PLAZOS) periodoPlazos else periodoHistorial
     val desde = periodo?.first?.let(LocalDate::ofEpochDay)
     val hasta = periodo?.second?.let(LocalDate::ofEpochDay)
     val filtro = remember(busqueda, desde, hasta) { FiltroSeguimiento(busqueda, desde, hasta) }
@@ -108,11 +120,21 @@ fun SeguimientoScreen(
     val foco = LocalFocusManager.current
     fun volverAlInicioDeLista() { ambito.launch { lista.scrollToItem(0) } }
     fun actualizarPeriodo(nuevo: Pair<Long, Long>?) {
-        if (seccion == SeccionSeguimiento.PLAZOS) periodoPlazos = nuevo else periodoHistorial = nuevo
+        periodo = nuevo
+        if (seccion == SeccionSeguimiento.PLAZOS) {
+            diaElegido = null
+            nuevo?.let { mes = LocalDate.ofEpochDay(it.first).withDayOfMonth(1).toEpochDay() }
+        }
         volverAlInicioDeLista()
     }
 
-    LaunchedEffect(cuenta) { authViewModel.marcarAvisosVistos() }
+    fun abrirEvento(id: Int, fechaEvento: Long?, plazo: Boolean = false) {
+        avisos.firstOrNull {
+            it.documentoId == id && if (plazo) it.clave.substringAfterLast('/').startsWith("plazo-")
+            else it.fecha == fechaEvento && !it.clave.substringAfterLast('/').startsWith("plazo-")
+        }?.let { authViewModel.marcarAvisoVisto(cuenta, it.identidad) }
+        onDocumento(id)
+    }
 
     if (elegirFechas) {
         ElegirFechasSeguimiento(desde, hasta, onCerrar = { elegirFechas = false }) { inicio, fin ->
@@ -135,7 +157,7 @@ fun SeguimientoScreen(
                         },
                         modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        Text(opcion.etiqueta, modifier = Modifier.padding(horizontal = 6.dp),
+                        Text(if (opcion == SeccionSeguimiento.AVISOS && noLeidos > 0) "Avisos ($noLeidos)" else opcion.etiqueta, modifier = Modifier.padding(horizontal = 6.dp),
                             style = MaterialTheme.typography.labelLarge, maxLines = 1)
                     }
                 }
@@ -181,6 +203,25 @@ fun SeguimientoScreen(
             ) {
                 val vacio = if (filtrando) "No hay registros que coincidan con los filtros." else seccion.vacio
                 when (seccion) {
+                    SeccionSeguimiento.AVISOS -> {
+                        val porId = disponibles.associateBy { it.id }
+                        val visibles = avisos.sortedByDescending { it.fecha }.filter { aviso ->
+                            val doc = porId[aviso.documentoId]
+                            filtro.coincideNombre(aviso.mensaje, doc?.nombre.orEmpty(), doc?.funcionario.orEmpty()) &&
+                                filtro.coincideFecha(aviso.fecha)
+                        }
+                        if (visibles.isEmpty()) item { Text(vacio) }
+                        items(visibles, key = { "aviso_${it.identidad}" }) { aviso ->
+                            val doc = porId[aviso.documentoId]
+                            val pendiente = lectura.pendiente(aviso)
+                            val leer = { authViewModel.marcarAvisoVisto(cuenta, aviso.identidad) }
+                            RegistroSeguimiento(doc?.nombre ?: "Movimiento documental", aviso.mensaje,
+                                fecha(aviso.fecha), abrir = { leer(); doc?.let { onDocumento(it.id) }; Unit }) {
+                                if (pendiente) TextButton(onClick = leer) { Text("Marcar como leído") }
+                                else Text("Leído", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
                     SeccionSeguimiento.REVISAR -> {
                         val visibles = pendientes.filter {
                             filtro.coincideNombre(it.nombre, it.funcionario) && filtro.coincideFecha(it.fechaCarga)
@@ -188,7 +229,7 @@ fun SeguimientoScreen(
                         if (visibles.isEmpty()) item { Text(vacio) }
                         items(visibles, key = { "pendiente_${it.id}" }) { documento ->
                             RegistroSeguimiento(documento.nombre, "${documento.tipo} · Pendiente de revisión",
-                                "Registrado el ${fecha(documento.fechaCarga)}", abrir = { onDocumento(documento.id) })
+                                "Registrado el ${fecha(documento.fechaCarga)}", abrir = { abrirEvento(documento.id, documento.fechaCarga) })
                         }
                     }
                     SeccionSeguimiento.MOVIMIENTOS -> {
@@ -196,7 +237,7 @@ fun SeguimientoScreen(
                         if (visibles.isEmpty()) item { Text(vacio) }
                         items(visibles, key = { "movimiento_${it.id}" }) { movimiento ->
                             RegistroSeguimiento(movimiento.nombre, movimiento.mensaje, fecha(movimiento.fecha),
-                                abrir = if (movimiento.disponible) ({ onDocumento(movimiento.documentoId) }) else null)
+                                abrir = if (movimiento.disponible) ({ abrirEvento(movimiento.documentoId, movimiento.fecha) }) else null)
                         }
                     }
                     SeccionSeguimiento.CORRECCIONES -> {
@@ -210,7 +251,7 @@ fun SeguimientoScreen(
                             else "Resultado: ${cambio.estado}"
                             RegistroSeguimiento(cambio.propuesta.nombre, estado,
                                 "Solicitó ${cambio.solicitanteNombre} · ${fecha(cambio.fechaSolicitud)}",
-                                abrir = { onDocumento(documento.id) }) {
+                                abrir = { abrirEvento(documento.id, cambio.fechaRevision ?: cambio.fechaSolicitud) }) {
                                 cambio.fechaRevision?.let { Text("Revisó ${cambio.revisorNombre} · ${fecha(it)}") }
                                 if (cambio.motivo.isNotBlank()) Text("Motivo: ${cambio.motivo}")
                             }
@@ -225,31 +266,49 @@ fun SeguimientoScreen(
                         items(visibles, key = { "resultado_${it.id}" }) { documento ->
                             val revision = documento.fechaRevision?.let { "Revisó ${documento.revisadoPor} · ${fecha(it)}" }
                             RegistroSeguimiento(documento.nombre, "Resultado: ${documento.estado}", revision,
-                                abrir = { onDocumento(documento.id) }) {
+                                abrir = { abrirEvento(documento.id, documento.fechaRevision) }) {
                                 if (documento.observacionRevision.isNotBlank()) Text(documento.observacionRevision)
                             }
                         }
                     }
                     SeccionSeguimiento.PLAZOS -> {
-                        val hoy = LocalDate.now().toEpochDay()
-                        val candidatos = if (puedeVerPlazos) GestionDocumento.documentosEnPlazos(disponibles, hoy)
-                            else emptyList()
-                        val visibles = candidatos.filter {
+                        val limite = LocalDate.ofEpochDay(mes).plusMonths(1).toEpochDay()
+                        val candidatos = if (!puedeVerPlazos) emptyList()
+                            else if (calendario) documentosDelMes(disponibles, mes, limite)
+                            else GestionDocumento.documentosEnPlazos(disponibles, hoy)
+                        val filtrados = candidatos.filter {
                             val fechaPlazo = LocalDate.ofEpochDay(checkNotNull(it.fechaLimite))
                                 .atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
                             filtro.coincideNombre(it.nombre, it.funcionario) && filtro.coincideFecha(fechaPlazo)
                         }
+                        item {
+                            OutlinedButton(modifier = Modifier.fillMaxWidth(), onClick = {
+                                calendario = !calendario
+                                diaElegido = null
+                            }) { Text(if (calendario) "Ver próximos 30 días y vencidos" else "Calendario mensual") }
+                        }
+                        if (calendario) item {
+                            CalendarioPlazos(mes, filtrados, diaElegido, hoy,
+                                mover = { mes = it; diaElegido = null; volverAlInicioDeLista() },
+                                elegir = { diaElegido = if (diaElegido == it) null else it })
+                        }
+                        val visibles = if (calendario && diaElegido != null)
+                            filtrados.filter { it.fechaLimite == diaElegido } else filtrados
                         if (visibles.isEmpty()) item { Text(vacio) }
                         val grupos = visibles.groupBy { documento ->
-                            if (checkNotNull(documento.fechaLimite) < hoy) "Vencidos"
-                            else "Por vencer · Próximos ${GestionDocumento.DIAS_AVISO_PLAZO} días"
+                            when {
+                                calendario -> GestionDocumento.mostrarFecha(checkNotNull(documento.fechaLimite))
+                                checkNotNull(documento.fechaLimite) < hoy -> "Vencidos"
+                                else -> "Por vencer · Próximos ${GestionDocumento.DIAS_AVISO_PLAZO} días"
+                            }
                         }
                         grupos.forEach { (grupo, registros) ->
                             item { Text(grupo, style = MaterialTheme.typography.titleMedium) }
                             items(registros, key = { "plazo_${it.id}" }) { documento ->
-                                RegistroSeguimiento(documento.nombre,
-                                    "${documento.tipo} · ${GestionDocumento.estadoPlazo(documento.fechaLimite, hoy)}",
-                                    "${documento.funcionario} · ${documento.estado}", abrir = { onDocumento(documento.id) })
+                                RegistroSeguimiento(documento.nombre, "${documento.tipo} · ${documento.estado}",
+                                    documento.funcionario, abrir = { abrirEvento(documento.id, null, true) }) {
+                                    IndicadorPlazo(documento, hoy)
+                                }
                             }
                         }
                     }

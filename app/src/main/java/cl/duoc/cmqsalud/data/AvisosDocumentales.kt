@@ -1,11 +1,18 @@
 package cl.duoc.cmqsalud.data
 
+import cl.duoc.cmqsalud.model.Documento
+import cl.duoc.cmqsalud.model.GestionDocumento
+import java.time.LocalDate
+import java.time.ZoneId
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import cl.duoc.cmqsalud.model.AvisoDocumental
 import cl.duoc.cmqsalud.model.MovimientoDocumental
 import cl.duoc.cmqsalud.model.ReglasRevision
 import kotlinx.coroutines.flow.combine
 
-internal fun FuenteDocumental.avisosDocumentales(usuarioId: String) =
+internal fun FuenteDocumental.avisosDeCambios(usuarioId: String) =
     combine(observarDocumentosPorRevisar(), observarSeguimiento(), observarDecisionesDocumento(), observarMovimientos()) {
             pendientes, correcciones, decisiones, movimientos ->
         buildList<AvisoDocumental> {
@@ -41,4 +48,29 @@ internal fun FuenteDocumental.avisosDocumentales(usuarioId: String) =
                     movimiento.documentoId.takeIf { movimiento.disponible }))
             }
         }.distinctBy(AvisoDocumental::clave)
+    }
+
+private val diaLocal = flow {
+    while (true) {
+        emit(LocalDate.now())
+        delay(60_000L)
+    }
+}.distinctUntilChanged()
+
+internal fun avisoPlazo(doc: Documento, hoy: LocalDate, zona: ZoneId = ZoneId.systemDefault()): AvisoDocumental? {
+    val limite = doc.fechaLimite ?: return null
+    if (doc.deletedAt != null || doc.soloEstado) return null
+    val dias = limite - hoy.toEpochDay()
+    if (dias !in listOf(GestionDocumento.DIAS_AVISO_PLAZO, 15L, 7L, 1L, 0L, -1L)) return null
+    val mensaje = if (dias < 0L) "Venció ayer" else GestionDocumento.estadoPlazo(limite, hoy.toEpochDay())
+    val item = if (doc.esSensible()) "Documento restringido" else doc.tipo
+    return AvisoDocumental("plazo-${doc.id}-${doc.fechaCarga}-$limite-$dias",
+        maxOf(hoy.atStartOfDay(zona).toInstant().toEpochMilli(), doc.fechaCarga), "$item · $mensaje", doc.id)
+}
+
+internal fun FuenteDocumental.avisosDocumentales(usuarioId: String) =
+    combine(avisosDeCambios(usuarioId), observarTodos(), diaLocal) { cambios, disponibles, hoy ->
+        val avisos = cambios + disponibles.mapNotNull { avisoPlazo(it, hoy) }
+        if (this is DocumentoEnLineaRepository) avisos.map { it.copy(clave = "$usuarioId/${it.clave}") }
+        else avisos
     }

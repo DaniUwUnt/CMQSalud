@@ -29,6 +29,12 @@ data class DocumentoFormUiState(
     val errorGuardado: String? = null,
     val antecedenteSensible: Boolean = false
 ) {
+    // Una recarga del catálogo puede vaciar el tipo momentáneamente.
+    fun cambiarTipo(nuevo: String) = copy(
+        tipo = nuevo, errores = errores.copy(tipo = null), guardadoExitoso = false,
+        contratoId = contratoId.takeIf { nuevo == GestionDocumento.ANEXO }
+    )
+
     fun erroresRegistro() = DocumentoFormErrors(
         nombre = when {
             nombre.isBlank() -> "El nombre del documento es obligatorio"

@@ -42,7 +42,7 @@ data class GestionDocumento(val fechaLimite: Long? = null, val contratoId: Int? 
             if (dia == null) return "Sin fecha límite"
             val dias = dia - hoy
             return when {
-                dias < 0 -> "Vencido"
+                dias < 0 -> "Vencido · ${mostrarFecha(dia)} · hace ${-dias} " + if (dias == -1L) "día" else "días"
                 dias == 0L -> "Vence hoy"
                 dias == 1L -> "Vence en 1 día · ${mostrarFecha(dia)}"
                 dias <= DIAS_AVISO_PLAZO -> "Vence en $dias días · ${mostrarFecha(dia)}"

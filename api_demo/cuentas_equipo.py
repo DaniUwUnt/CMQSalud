@@ -80,6 +80,13 @@ class CuentasEquipo:
                     cuenta TEXT NOT NULL REFERENCES cuentas_equipo(id),
                     vence REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS historial_ingresos (
+                    id INTEGER PRIMARY KEY,
+                    cuenta TEXT NOT NULL REFERENCES cuentas_equipo(id),
+                    fecha INTEGER NOT NULL,
+                    dispositivo TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS accesos_cuenta ON historial_ingresos(cuenta, id);
                 CREATE TABLE IF NOT EXISTS usos_invitaciones (
                     codigo TEXT NOT NULL REFERENCES invitaciones(codigo),
                     cuenta TEXT NOT NULL REFERENCES cuentas_equipo(id),
@@ -175,7 +182,7 @@ class CuentasEquipo:
                 if invitacion is not None:
                     self.usar_invitacion(db, invitacion, actual["id"], permitir_reingreso=True)
                 return {
-                    "vinculo": self.vincular(db, actual, foto_perfil(datos)),
+                    "vinculo": self.vincular(db, actual, foto_perfil(datos), datos),
                     "cuenta": {campo: actual[campo] for campo in ("id", "nombre", "rol", "unidad", "cargo")},
                 }
             token = secrets.token_urlsafe(32)
@@ -199,7 +206,7 @@ class CuentasEquipo:
             if cuenta is None:
                 raise ErrorEquipo(HTTPStatus.UNAUTHORIZED, "Confirma tu cuenta para volver a unirte al grupo.")
             self.usar_invitacion(db, codigo, cuenta["id"])
-            return self.vincular(db, cuenta, foto)
+            return self.vincular(db, cuenta, foto, datos)
 
     def usar_invitacion(self, db, codigo, identidad, permitir_reingreso=False):
         invitacion = db.execute("SELECT usada, cupo, vence FROM invitaciones WHERE codigo = ?", (codigo,)).fetchone()
@@ -207,17 +214,34 @@ class CuentasEquipo:
                            (codigo, identidad)).fetchone()
         if usado is not None and permitir_reingreso:
             return
-        if invitacion is None or invitacion["vence"] <= self.equipo.ahora():
-            raise ErrorEquipo(HTTPStatus.FORBIDDEN, "La invitación es inválida o venció.")
+        if invitacion is None:
+            raise ErrorEquipo(HTTPStatus.FORBIDDEN, "La invitación no corresponde a esta sala.")
+        if invitacion["vence"] <= self.equipo.ahora():
+            raise ErrorEquipo(HTTPStatus.FORBIDDEN, "La invitación venció.")
         if usado is None:
             if invitacion["usada"] >= invitacion["cupo"]:
                 raise ErrorEquipo(HTTPStatus.FORBIDDEN, "La invitación ya ocupó todos sus cupos.")
             db.execute("INSERT INTO usos_invitaciones(codigo, cuenta) VALUES (?, ?)", (codigo, identidad))
             db.execute("UPDATE invitaciones SET usada = usada + 1 WHERE codigo = ?", (codigo,))
 
-    @staticmethod
-    def vincular(db, cuenta, foto):
+    def historial(self, autorizacion):
+        with self.equipo.conexion() as db:
+            identidad = self.equipo.integrante(db, autorizacion)
+            accesos = db.execute("""
+                SELECT fecha, dispositivo FROM historial_ingresos WHERE cuenta = ? ORDER BY id DESC LIMIT 20
+            """, (identidad,))
+            return [dict(fila) for fila in accesos]
+
+    def vincular(self, db, cuenta, foto, datos):
         identidad = cuenta["id"]
+        dispositivo = datos.get("dispositivo")
+        modelo = " ".join(dispositivo.split())[:80] if isinstance(dispositivo, str) else ""
+        db.execute("INSERT INTO historial_ingresos(cuenta, fecha, dispositivo) VALUES (?, ?, ?)",
+                   (identidad, int(self.equipo.ahora() * 1000), modelo or "Dispositivo sin identificar"))
+        db.execute("""
+            DELETE FROM historial_ingresos WHERE cuenta = ? AND id NOT IN
+                (SELECT id FROM historial_ingresos WHERE cuenta = ? ORDER BY id DESC LIMIT 20)
+        """, (identidad, identidad))
         token = secrets.token_urlsafe(32)
         db.execute("""
             INSERT INTO integrantes(id, token, nombre, cargo, rol, foto) VALUES (?, ?, ?, ?, ?, ?)

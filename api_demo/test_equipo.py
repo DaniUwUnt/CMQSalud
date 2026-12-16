@@ -170,6 +170,9 @@ class EquipoTest(unittest.TestCase):
         with self.assertRaises(ErrorEquipo) as cupo_ocupado:
             ingresar(perfiles[1], primera)
         self.assertEqual(HTTPStatus.FORBIDDEN, cupo_ocupado.exception.estado)
+        self.assertIn("cupos", str(cupo_ocupado.exception))
+        with self.assertRaisesRegex(ErrorEquipo, "no corresponde"):
+            ingresar(perfiles[1], "de-otra-sala")
         self.assertEqual("RECURSOS_HUMANOS", ingresar(perfiles[1], segunda)["cuenta"]["rol"])
         self.assertEqual(perfiles[2]["id"], ingresar(perfiles[2], tercera)["vinculo"]["id"])
 
@@ -177,7 +180,33 @@ class EquipoTest(unittest.TestCase):
         with self.assertRaises(ErrorEquipo) as vencido:
             ingresar(perfiles[2], sin_usar)
         self.assertEqual(HTTPStatus.FORBIDDEN, vencido.exception.estado)
+        self.assertIn("venció", str(vencido.exception))
         self.assertEqual(perfiles[0]["id"], ingresar(perfiles[0], primera)["cuenta"]["id"])
+
+    def test_historial_solo_de_la_cuenta_actual_y_20_ingresos(self):
+        a, b = cuenta_prueba("Primera"), cuenta_prueba("Segunda")
+        self.cuentas.publicar(ADMINISTRACION, {"cuentas": [a, b]})
+        codigo_a, codigo_b = self.equipo.invitar(2)
+
+        def conectar(cuenta, invitacion, dispositivo):
+            resultado = self.cuentas.iniciar_sesion({
+                "correo": cuenta["correo"], "clave": CLAVE, "conectar": True,
+                "invitacion": invitacion, "dispositivo": dispositivo,
+            })
+            return "Bearer " + resultado["vinculo"]["token"]
+
+        otra = conectar(b, codigo_b, "Móvil B")
+        primera = conectar(a, codigo_a, "Anterior")
+        for numero in range(21):
+            actual = conectar(a, codigo_a, f"Móvil A {numero}")
+        with self.assertRaises(ErrorEquipo):
+            self.cuentas.historial(primera)
+        registros = self.cuentas.historial(actual)
+        self.assertEqual(20, len(registros))
+        self.assertEqual("Móvil A 20", registros[0]["dispositivo"])
+        self.assertEqual("Móvil A 1", registros[-1]["dispositivo"])
+        self.assertEqual({"fecha", "dispositivo"}, set(registros[0]))
+        self.assertEqual(["Móvil B"], [r["dispositivo"] for r in self.cuentas.historial(otra)])
 
     def test_publicacion_en_sala_ficticia_rechaza_el_lote_mixto(self):
         sala = CuentasEquipo(self.equipo, ADMINISTRACION.removeprefix("Bearer "),

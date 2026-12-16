@@ -1,5 +1,7 @@
 package cl.duoc.cmqsalud.navigation
 
+import cl.duoc.cmqsalud.model.LecturaAvisos
+import androidx.compose.runtime.saveable.rememberSaveable
 import android.graphics.Bitmap
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -121,6 +123,7 @@ fun AppNavigation(
     val idDocumental = cuentaDocumental?.id.orEmpty()
     val puedeVerDocumentos = rolDocumental != RolDemo.ADMINISTRADOR
     val cargaPermitida = cuentaDocumental?.let { AlcanceDocumental.tiposDeCarga(it).isNotEmpty() } == true
+    var filtroSolicitado by rememberSaveable { mutableStateOf<String?>(null) }
     val estadoMesa by rememberUpdatedState(estadoDocumentos)
     val rutasPrincipales = setOf(Routes.HOME, Routes.DOCUMENTOS, Routes.REGISTRO, Routes.EQUIPO, Routes.PERFIL)
     val redactandoEnEquipo = rutaActual == Routes.EQUIPO && WindowInsets.isImeVisible
@@ -143,6 +146,9 @@ fun AppNavigation(
                     if (rutaActual != Routes.EQUIPO) irPestana(Routes.EQUIPO)
                 }
                 DestinoAviso.SEGUIMIENTO -> {
+                    if (apertura.miembro == miembroDocumental) apertura.identidad?.let {
+                        authViewModel.marcarAvisoVisto(usuario.id, it)
+                    }
                     val documento = apertura.documentoId?.takeIf { apertura.miembro == miembroDocumental }
                         ?.let { id -> withTimeoutOrNull(1800) { viewModel.documentoPorId(id).filterNotNull().first() } }
                     val destino = documento?.let { Routes.detalle(it.id) } ?: Routes.SEGUIMIENTO
@@ -208,16 +214,29 @@ fun AppNavigation(
                 val foto by produceState<Bitmap?>(null, usuario.id, sesion.versionFoto) {
                     value = authViewModel.fotoActual(usuario.id)
                 }
-                val leidos by authViewModel.lecturaAvisos.collectAsStateWithLifecycle(initialValue = 0L)
+                val leidos by authViewModel.lecturaAvisos.collectAsStateWithLifecycle(initialValue = LecturaAvisos())
                 val avisosDocumentales by remember(idDocumental, viewModel) { viewModel.avisosDocumentales(idDocumental) }
                     .collectAsStateWithLifecycle(initialValue = emptyList())
-                val nuevos = avisosDocumentales.count { it.fecha > leidos }
+                val nuevos = avisosDocumentales.count(leidos::pendiente)
+                val grupo by equipoActual.compartido.collectAsStateWithLifecycle()
+                val conexion = when {
+                    !enLinea && estadoMesa == null -> "Modo local · Solo en este dispositivo"
+                    !enLinea -> estadoMesa.orEmpty()
+                    grupo.sinConexion -> "Reconectando al equipo…"
+                    estadoMesa != null -> estadoMesa.orEmpty()
+                    grupo.grupo == null -> "Conectando al equipo…"
+                    else -> "Equipo y documentos sincronizados"
+                }
                 HomeScreen(
+                    conexion = conexion,
                     viewModel = viewModel,
                     nombreUsuario = usuario.nombre,
                     fotoPerfil = foto,
                     rol = rolDocumental ?: usuario.rol,
-                    onAbrirDocumentos = { irPestana(Routes.DOCUMENTOS) },
+                    onAbrirDocumentos = { estado ->
+                        filtroSolicitado = estado
+                        irPestana(Routes.DOCUMENTOS)
+                    },
                     onAbrirSolicitudes = { navController.navigate(Routes.SEGUIMIENTO) },
                     avisosNuevos = nuevos,
                     onAbrirPapelera = if (rolDocumental == RolDemo.RECURSOS_HUMANOS) {
@@ -234,6 +253,7 @@ fun AppNavigation(
             }
             if (puedeVerDocumentos) composable(Routes.DOCUMENTOS) {
                 DocumentosScreen(
+                    filtroSolicitado = filtroSolicitado, alAplicar = { filtroSolicitado = null },
                     viewModel = viewModel,
                     enLinea = enLinea,
                     estadoConexion = estadoMesa,
@@ -253,7 +273,7 @@ fun AppNavigation(
                 EquipoScreen(equipoActual, onConfigurarServidor = configurar)
             }
             composable(Routes.SEGUIMIENTO) {
-                SeguimientoScreen(usuario.id, rolDocumental ?: usuario.rol, authViewModel, viewModel,
+                SeguimientoScreen(usuario.id, idDocumental, rolDocumental ?: usuario.rol, authViewModel, viewModel,
                     onDocumento = { navController.navigate(Routes.detalle(it)) },
                     onVolver = { navController.popBackStack() })
             }

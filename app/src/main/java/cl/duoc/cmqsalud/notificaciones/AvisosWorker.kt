@@ -1,5 +1,7 @@
 package cl.duoc.cmqsalud.notificaciones
 
+import cl.duoc.cmqsalud.data.DocumentoRepository
+import cl.duoc.cmqsalud.data.VinculosEquipo
 import android.content.Context
 import android.os.Build
 import androidx.lifecycle.Lifecycle
@@ -45,7 +47,18 @@ class AvisosWorker(context: Context, parametros: WorkerParameters) : CoroutineWo
         if (!avisos.activos(cuenta) || !avisos.permitidos()) return@coroutineScope Result.success()
         val configuracion = ConfiguracionServidor(applicationContext)
         val servidor = configuracion.seleccion.value.url
-        if (servidor.isBlank()) return@coroutineScope Result.success()
+        val vinculos = VinculosEquipo(applicationContext)
+        if (servidor.isBlank() || vinculos.leer(cuenta, servidor) == null) {
+            if (auth.sesionLocal()?.id == cuenta) {
+                val local = DocumentoRepository(CMQDatabase.getInstance(applicationContext), auth, applicationContext)
+                val eventos = local.avisosDocumentales(cuenta).first()
+                if (auth.sesionLocal()?.id == cuenta && configuracion.leerUrl() == servidor &&
+                    (servidor.isBlank() || vinculos.leer(cuenta, servidor) == null)) {
+                    avisos.observarDocumentos(cuenta, eventos, auth.lecturaAvisos())
+                }
+            }
+            return@coroutineScope Result.success()
+        }
         val equipo = EquipoRepository(applicationContext, auth, CMQDatabase.getInstance(applicationContext).equipoDao(),
             RetrofitCatalogo.crearEquipo(servidor, configuracion), servidor, configuracion)
         val vinculo = equipo.leerVinculo(cuenta) ?: return@coroutineScope Result.success()
@@ -66,9 +79,7 @@ class AvisosWorker(context: Context, parametros: WorkerParameters) : CoroutineWo
         val novedadesDocumentales = fuente.avisosDocumentales(vinculo.id)
         fun avisarDocumentos(novedades: List<AvisoDocumental>) {
             if (fuente.mesa.value != null && puedePublicar()) {
-                avisos.observarDocumentos(cuenta, novedades.map {
-                    it.copy(clave = "${vinculo.id}/${it.clave}")
-                }, auth.lecturaAvisos(), vinculo.id)
+                avisos.observarDocumentos(cuenta, novedades, auth.lecturaAvisos(), vinculo.id)
             }
         }
 
@@ -124,9 +135,8 @@ class AvisosWorker(context: Context, parametros: WorkerParameters) : CoroutineWo
         fun programar(contexto: Context) {
             val solicitud = PeriodicWorkRequestBuilder<AvisosWorker>(15, TimeUnit.MINUTES)
                 .setInitialDelay(15, TimeUnit.MINUTES)
-                .setConstraints(CON_RED)
                 .build()
-            WorkManager.getInstance(contexto).enqueueUniquePeriodicWork(PERIODICO, ExistingPeriodicWorkPolicy.KEEP, solicitud)
+            WorkManager.getInstance(contexto).enqueueUniquePeriodicWork(PERIODICO, ExistingPeriodicWorkPolicy.UPDATE, solicitud)
         }
 
         fun programarAlSalir(contexto: Context) {

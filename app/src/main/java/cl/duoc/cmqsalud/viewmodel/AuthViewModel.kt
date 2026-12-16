@@ -1,5 +1,6 @@
 package cl.duoc.cmqsalud.viewmodel
 
+import cl.duoc.cmqsalud.data.errorInvitacion
 import android.util.Patterns
 import android.net.Uri
 import androidx.lifecycle.ViewModel
@@ -53,6 +54,7 @@ enum class ModoIngreso { RAPIDO, CONTRASENA_RECORDADA }
 data class AdministracionUiState(
     val cuentas: List<CuentaAdministrable> = emptyList(),
     val auditoria: List<EventoAdmin> = emptyList(),
+    val pendientes: Set<String> = emptySet(),
     val procesando: Boolean = false,
     val mensaje: String? = null
 )
@@ -86,6 +88,7 @@ class AuthViewModel(
         _administracion.update {
             it.copy(
                 cuentas = repository.listarCuentas(admin.correo),
+                pendientes = repository.publicacionesPendientes(admin.correo, servidorEquipo.value.url),
                 auditoria = repository.listarAuditoria(admin.correo)
             )
         }
@@ -109,7 +112,8 @@ class AuthViewModel(
             _administracion.update {
                 it.copy(
                     procesando = false,
-                    mensaje = error ?: "Cambio realizado correctamente.",
+                    pendientes = repository.publicacionesPendientes(administrador.correo, servidorEquipo.value.url),
+                    mensaje = error ?: "Cambio guardado en este celular. Para aplicarlo al grupo, publica las cuentas.",
                     cuentas = repository.listarCuentas(administrador.correo),
                     auditoria = repository.listarAuditoria(administrador.correo)
                 )
@@ -158,6 +162,7 @@ class AuthViewModel(
                 correo != null -> verificarIngresoEnEquipo(clave, correo)
                 else -> errorLocal
             }
+            if (error == null) repository.anotarIngreso(if (conEquipo) "Equipo" else "Local")
             _estado.update {
                 it.copy(procesando = false, usuario = if (error == null) repository.sesionActual() else null,
                     mensaje = error, cuentaRapida = repository.cuentaRapida())
@@ -190,7 +195,7 @@ class AuthViewModel(
             repository.cerrarSesion()
             when ((error as? HttpException)?.code()) {
                 401 -> "Revisa tu correo y contraseña o pide al administrador verificar tu cuenta en Equipo."
-                403 -> if (configuracion.requierePase(servidor)) {
+                403 -> (error as HttpException).errorInvitacion() ?: if (configuracion.requierePase(servidor)) {
                     "Verifica que la invitación corresponda a esta cuenta y siga vigente."
                 } else "La sala todavía requiere una invitación. Pide al administrador revisar su configuración."
                 404 -> "El servidor configurado todavía no admite el ingreso con Equipo."
@@ -225,6 +230,9 @@ class AuthViewModel(
                 } else {
                     val servicio = RetrofitCatalogo.crearEquipo(servidor, configuracion)
                     val total = servicio.publicarCuentas("Bearer ${codigo.trim()}", cuentas).total
+                    check(total == cuentas.cuentas.size)
+                    repository.confirmarPublicacion(servidor, cuentas)
+                    actualizarCuentasAdmin()
                     alPublicar()
                     "Cuentas y permisos publicados en Equipo ($total)."
                 }
@@ -287,6 +295,7 @@ class AuthViewModel(
                 runCatching { repository.finalizarBiometria(operacion, checkNotNull(cipher)) }
                     .onFailure { repository.cancelarBiometria(operacion) }.isSuccess
             }
+            if (completa && !operacion.alta) repository.anotarIngreso("Biometría")
             _estado.update {
                 it.copy(procesando = false, usuario = repository.sesionActual(),
                     cuentaRapida = repository.cuentaRapida(),
@@ -336,7 +345,7 @@ class AuthViewModel(
 
     fun requiereConfiguracion() = repository.requiereConfiguracion()
     val lecturaAvisos = repository.cambios.map { repository.lecturaAvisos() }
-    fun marcarAvisosVistos() = repository.marcarAvisosVistos()
+    fun marcarAvisoVisto(cuenta: String, identidad: String) = repository.marcarAvisoVisto(cuenta, identidad)
 
     fun cambiarPermisos(
         correo: String, rol: RolDemo, unidad: String, contrato: ContratoDemo, sensible: Boolean,
@@ -416,6 +425,7 @@ class AuthViewModel(
                     mensaje = error, erroresRegistro = erroresTelefono)
             }
             if (error == null) {
+                if (configurar) repository.anotarIngreso("Configuración inicial")
                 actualizarCuentasAdmin()
                 onCreada()
             }
@@ -423,6 +433,14 @@ class AuthViewModel(
     }
 
     fun perfilActual() = repository.perfilActual()
+
+    internal fun historialLocal() = repository.historialLocal()
+
+    internal suspend fun historialEquipo() = withContext(Dispatchers.IO) {
+        val usuario = checkNotNull(estado.value.usuario)
+        val servidor = servidorEquipo.value.url
+        repository.historialEquipo(usuario.id, servidor, RetrofitCatalogo.crearEquipo(servidor, configuracion))
+    }
 
     fun comprobarServidorDeSesion() {
         val origen = estado.value.usuario?.origenEquipo

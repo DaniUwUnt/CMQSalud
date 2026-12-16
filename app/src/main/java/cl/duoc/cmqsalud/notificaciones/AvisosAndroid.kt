@@ -1,5 +1,6 @@
 package cl.duoc.cmqsalud.notificaciones
 
+import cl.duoc.cmqsalud.model.LecturaAvisos
 import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -18,12 +19,13 @@ import java.util.Date
 enum class DestinoAviso { EQUIPO, SEGUIMIENTO }
 
 data class AperturaAviso(
-    val cuenta: String, val destino: DestinoAviso, val documentoId: Int? = null, val miembro: String? = null
+    val cuenta: String, val destino: DestinoAviso, val documentoId: Int? = null, val miembro: String? = null,
+    val identidad: String? = null
 )
 
 internal fun MensajeEquipo.claveChat() = "$autorId/$id"
 
-internal fun AvisoDocumental.claveDeEntrega() = "$clave/$fecha"
+internal fun AvisoDocumental.claveDeEntrega() = identidad
 
 internal fun mensajesEntrantes(
     mensajes: List<MensajeEquipo>, conocidos: Set<String>?, miembro: String
@@ -63,20 +65,28 @@ class AvisosAndroid(context: Context) {
         }
     }
 
-    fun observarDocumentos(cuenta: String, avisos: List<AvisoDocumental>, fechaLeida: Long, miembro: String? = null) {
+    fun observarDocumentos(cuenta: String, avisos: List<AvisoDocumental>, lectura: LecturaAvisos, miembro: String? = null) {
         synchronized(registroDocumentos) {
             if (!activos(cuenta) || !permitidos()) return
-            val recientes = avisos.filter { it.fecha > fechaLeida }.sortedByDescending { it.fecha }.take(200)
+            val recientes = avisos.filter(lectura::pendiente).sortedByDescending { it.fecha }
             val clave = "documentos_$cuenta"
             val entregados = prefs.getStringSet(clave, emptySet()).orEmpty()
-            val nuevos = recientes.filterNot { it.claveDeEntrega() in entregados }
-            if (nuevos.isNotEmpty()) {
-                publicarDocumentos(cuenta, nuevos, miembro)
-            } else if (recientes.isEmpty()) {
-                gestor.cancel(AVISO_DOCUMENTOS)
+            val actuales = recientes.mapTo(linkedSetOf(), AvisoDocumental::claveDeEntrega)
+            val resumen = recientes.take(5).joinToString("|") { it.identidad }
+            val cambioResumen = prefs.getString("resumen_$cuenta", "") != resumen
+            when {
+                recientes.isEmpty() -> gestor.cancel(AVISO_DOCUMENTOS)
+                actuales.any { it !in entregados } -> publicarDocumentos(cuenta, recientes, miembro)
+                // Al leer en la app, actualizar solo si la persona no descartó la notificación.
+                cambioResumen && app.getSystemService(NotificationManager::class.java)
+                    .activeNotifications.any { it.id == AVISO_DOCUMENTOS } ->
+                    publicarDocumentos(cuenta, recientes, miembro, silencioso = true)
             }
-            val conocidos = (recientes.map(AvisoDocumental::claveDeEntrega) + entregados).distinct().take(200).toSet()
-            prefs.edit().putStringSet(clave, conocidos).apply()
+            // Mantener todos los pendientes aunque la lista supere 200. Limitar solo los ya retirados.
+            val conocidos = actuales + entregados.asSequence().filterNot(actuales::contains).take(200)
+            if (cambioResumen || conocidos != entregados) {
+                prefs.edit().putStringSet(clave, conocidos).putString("resumen_$cuenta", resumen).apply()
+            }
         }
     }
 
@@ -123,7 +133,7 @@ class AvisosAndroid(context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    private fun publicarDocumentos(cuenta: String, avisos: List<AvisoDocumental>, miembro: String?) {
+    private fun publicarDocumentos(cuenta: String, avisos: List<AvisoDocumental>, miembro: String?, silencioso: Boolean = false) {
         if (!permitidos()) return
         canales()
         val estilo = NotificationCompat.InboxStyle()
@@ -132,10 +142,12 @@ class AvisosAndroid(context: Context) {
         gestor.notify(
             AVISO_DOCUMENTOS, NotificationCompat.Builder(app, CANAL_DOCUMENTOS)
                 .setSmallIcon(android.R.drawable.ic_dialog_email)
+                .setOnlyAlertOnce(silencioso)
+                .setWhen(reciente.fecha)
                 .setContentTitle("Seguimiento documental")
                 .setContentText(reciente.mensaje)
                 .setStyle(estilo)
-                .setContentIntent(abrir(AVISO_DOCUMENTOS, cuenta, DestinoAviso.SEGUIMIENTO, reciente.documentoId, miembro))
+                .setContentIntent(abrir(AVISO_DOCUMENTOS, cuenta, DestinoAviso.SEGUIMIENTO, reciente.documentoId, miembro, reciente.identidad))
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setAutoCancel(true)
                 .build()
@@ -143,7 +155,7 @@ class AvisosAndroid(context: Context) {
     }
 
     private fun abrir(
-        id: Int, cuenta: String, destino: DestinoAviso, documento: Int? = null, miembro: String? = null
+        id: Int, cuenta: String, destino: DestinoAviso, documento: Int? = null, miembro: String? = null, identidad: String? = null
     ): PendingIntent {
         val intencion = Intent(app, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -151,6 +163,7 @@ class AvisosAndroid(context: Context) {
             .putExtra(EXTRA_DESTINO, destino.name)
             .putExtra(EXTRA_DOCUMENTO, documento ?: 0)
             .putExtra(EXTRA_MIEMBRO, miembro)
+            .putExtra(EXTRA_IDENTIDAD, identidad)
         return PendingIntent.getActivity(app, id, intencion, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
@@ -166,6 +179,7 @@ class AvisosAndroid(context: Context) {
         const val EXTRA_CUENTA = "cuenta_aviso"
         const val EXTRA_DESTINO = "destino_aviso"
         const val EXTRA_DOCUMENTO = "documento_aviso"
+        const val EXTRA_IDENTIDAD = "identidad_aviso"
         const val EXTRA_MIEMBRO = "miembro_aviso"
         private const val AVISO_CHAT = 302
         private const val AVISO_DOCUMENTOS = 303

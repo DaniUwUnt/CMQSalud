@@ -11,13 +11,19 @@ import retrofit2.http.Header
 import retrofit2.http.POST
 import retrofit2.http.PUT
 
-data class InvitacionEquipo(val codigo: String, val foto: String?)
+internal fun modeloDispositivo(): String =
+    listOfNotNull(android.os.Build.MANUFACTURER, android.os.Build.MODEL).joinToString(" ").trim().take(80)
+        .ifBlank { "Android" }
+
+data class AccesoEquipo(val fecha: Long, val dispositivo: String)
+data class InvitacionEquipo(val codigo: String, val foto: String?, val dispositivo: String = modeloDispositivo())
 data class IngresoEquipo(
     val correo: String,
     val clave: String,
     val conectar: Boolean = false,
     val foto: String? = null,
-    val invitacion: String? = null
+    val invitacion: String? = null,
+    val dispositivo: String? = if (conectar) modeloDispositivo() else null
 )
 data class CuentaPublicadaEquipo(
     val id: String?, val nombre: String?, val rol: RolDemo?, val unidad: String?, val cargo: String?
@@ -40,6 +46,9 @@ data class EnvioEquipo(val id: String, val texto: String, val respuestaA: Refere
 data class GrupoEquipo(val miembros: List<MiembroEquipo>, val mensajes: List<MensajeEquipo>, val versionGrupo: Int = 0)
 
 interface EquipoApiService {
+    @GET("equipo/sesiones")
+    suspend fun historial(@Header("Authorization") autorizacion: String): List<AccesoEquipo>
+
     @POST("equipo/sesiones")
     suspend fun iniciarSesion(@Body ingreso: IngresoEquipo): SesionEquipo
 

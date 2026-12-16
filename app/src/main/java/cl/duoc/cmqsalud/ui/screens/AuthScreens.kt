@@ -143,7 +143,12 @@ fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapi
                     Text("¿Has olvidado tu contraseña?")
                 }
             }
-            estado.mensaje?.let { TextoError(it) }
+            estado.mensaje?.let {
+                TextoError(it)
+                if (it.contains("invitación", ignoreCase = true)) {
+                    TextButton(onClick = onConfigurarServidor) { Text("Cambiar invitación") }
+                }
+            }
             Button(
                 onClick = { iniciar(accesoDirecto) },
                 enabled = !estado.procesando,

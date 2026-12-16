@@ -45,7 +45,7 @@ class GestionDocumentoTest {
         assertEquals("Vence en 30 días · 29/12/2026", GestionDocumento.estadoPlazo(hoy + 30, hoy))
         assertEquals("Vence en 1 día · 30/11/2026", GestionDocumento.estadoPlazo(hoy + 1, hoy))
         assertEquals("Vence hoy", GestionDocumento.estadoPlazo(hoy, hoy))
-        assertEquals("Vencido", GestionDocumento.estadoPlazo(hoy - 1, hoy))
+        assertEquals("Vencido · 28/11/2026 · hace 1 día", GestionDocumento.estadoPlazo(hoy - 1, hoy))
     }
 
     private fun documento(nombre: String, fecha: Long?, tipo: String = GestionDocumento.CONTRATO) = Documento(

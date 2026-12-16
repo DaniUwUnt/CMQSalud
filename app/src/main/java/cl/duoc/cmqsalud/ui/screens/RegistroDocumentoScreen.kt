@@ -161,6 +161,11 @@ private fun FormularioDocumento(
         documentos.filter { it.titularId == state.titularId && it.tipo == GestionDocumento.CONTRATO && !it.soloEstado }
     } else emptyList()
 
+    val enLinea = viewModel.fuenteEnLinea != null
+    val consumo by recordarConsumo(state.adjuntos, enLinea)
+    var vistaPrevia by rememberSaveable { mutableStateOf(false) }
+    if (vistaPrevia) VistaPreviaDocumento(state, viewModel) { vistaPrevia = false }
+
     val selectorArchivo = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) {
             copiando = true
@@ -287,15 +292,23 @@ private fun FormularioDocumento(
                 androidx.compose.material3.AlertDialog(onDismissRequest = { elegirTitular = false },
                     title = { Text("Seleccionar funcionario") },
                     text = {
-                        Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
-                            val disponibles = viewModel.titularesDeCarga
-                            if (disponibles.isEmpty()) Text("No hay funcionarios habilitados en tu ámbito.")
-                            disponibles.forEach { usuario ->
-                                TextButton(onClick = {
-                                    viewModel.onTitularChange(usuario.id)
-                                    elegirTitular = false
-                                }, modifier = Modifier.fillMaxWidth()) {
-                                    Text(usuario.nombre + if (usuario.unidad.isBlank()) "" else " · ${usuario.unidad}")
+                        Column(Modifier.heightIn(max = 340.dp)) {
+                            var consulta by rememberSaveable { mutableStateOf("") }
+                            val filtro = cl.duoc.cmqsalud.model.FiltroSeguimiento(consulta, null, null)
+                            val disponibles = viewModel.titularesDeCarga.filter { filtro.coincideNombre(it.nombre, it.unidad) }
+                            OutlinedTextField(consulta, { consulta = it }, label = { Text("Nombre o unidad") },
+                                singleLine = true, modifier = Modifier.fillMaxWidth())
+                            if (disponibles.isEmpty()) Text(if (consulta.isBlank()) "No hay funcionarios habilitados en tu ámbito."
+                                else "No se encontraron coincidencias.")
+                            androidx.compose.foundation.lazy.LazyColumn {
+                                items(disponibles.size) { indice ->
+                                    val usuario = disponibles[indice]
+                                    TextButton(onClick = {
+                                        viewModel.onTitularChange(usuario.id)
+                                        elegirTitular = false
+                                    }, modifier = Modifier.fillMaxWidth()) {
+                                        Text(usuario.nombre + if (usuario.unidad.isBlank()) "" else " · ${usuario.unidad}")
+                                    }
                                 }
                             }
                         }
@@ -310,6 +323,7 @@ private fun FormularioDocumento(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text("Adjuntos (${state.adjuntos.size})", style = MaterialTheme.typography.titleMedium)
+                    if (enLinea) MedidorAdjuntos(consumo)
                     Text(
                         "Añade fotos de cámara, imágenes y archivos PDF como evidencia.",
                         style = MaterialTheme.typography.bodySmall
@@ -364,6 +378,8 @@ private fun FormularioDocumento(
             }
 
             ListaComprobacionDocumento(state)
+            OutlinedButton(onClick = { vistaPrevia = true }, modifier = Modifier.fillMaxWidth(),
+                enabled = !copiando && !state.guardando && !state.guardadoExitoso) { Text("Vista previa") }
             BotonPrincipal(
                 texto = when {
                     state.guardando -> "Guardando..."
@@ -372,6 +388,7 @@ private fun FormularioDocumento(
                 },
                 onClick = viewModel::guardarDocumento,
                 enabled = !state.guardando && !state.guardadoExitoso && !copiando &&
+                    (!enLinea || consumo?.excedido == false) &&
                     (edicion || (tiposDisponibles.isNotEmpty() && (state.tipo.isBlank() || tipoDisponible)))
             )
             state.errorGuardado?.let {

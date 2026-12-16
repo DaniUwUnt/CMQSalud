@@ -1,5 +1,7 @@
 package cl.duoc.cmqsalud.ui.screens
 
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.lazy.rememberLazyListState
 import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -23,7 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddCircleOutline
 import androidx.compose.material.icons.outlined.AdminPanelSettings
-import androidx.compose.material.icons.outlined.ArrowForwardIos
+import androidx.compose.material.icons.automirrored.outlined.ArrowForwardIos
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material3.Card
@@ -72,7 +74,8 @@ fun HomeScreen(
     rol: RolDemo,
     onAbrirAdmin: (() -> Unit)? = null,
     onAbrirAuditoriaDocumental: (() -> Unit)? = null,
-    onAbrirDocumentos: () -> Unit,
+    conexion: String,
+    onAbrirDocumentos: (String) -> Unit,
     onAbrirSolicitudes: () -> Unit,
     avisosNuevos: Int = 0,
     onAbrirPapelera: (() -> Unit)? = null,
@@ -122,6 +125,7 @@ fun HomeScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text("CMQ SALUD", color = Color.White,
                                 fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
+                            Text(conexion, color = Color.White, style = MaterialTheme.typography.labelLarge)
                             Text("Gestión documental · Piloto académico",
                                 color = Color.White.copy(alpha = 0.9f),
                                 style = MaterialTheme.typography.bodySmall)
@@ -150,12 +154,12 @@ fun HomeScreen(
                 Column(Modifier.padding(horizontal = 18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Tu panel", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Indicador("Documentos", resumen.total, Modifier.weight(1f))
-                        Indicador("Pendientes", resumen.pendientes, Modifier.weight(1f))
+                        Indicador("Documentos", resumen.total, Modifier.weight(1f)) { onAbrirDocumentos(FiltrosDocumentos.TODOS) }
+                        Indicador("Pendientes", resumen.pendientes, Modifier.weight(1f)) { onAbrirDocumentos(ReglasRevision.PENDIENTE) }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Indicador("Aprobados", resumen.aprobados, Modifier.weight(1f))
-                        Indicador("Rechazados", resumen.rechazados, Modifier.weight(1f))
+                        Indicador("Aprobados", resumen.aprobados, Modifier.weight(1f)) { onAbrirDocumentos(ReglasRevision.APROBADO) }
+                        Indicador("Rechazados", resumen.rechazados, Modifier.weight(1f)) { onAbrirDocumentos(ReglasRevision.RECHAZADO) }
                     }
                 }
             }
@@ -212,7 +216,7 @@ fun HomeScreen(
                                     )
                                 }
                                 Icon(
-                                    Icons.Outlined.ArrowForwardIos,
+                                    Icons.AutoMirrored.Outlined.ArrowForwardIos,
                                     contentDescription = null,
                                     modifier = Modifier.size(17.dp),
                                     tint = MaterialTheme.colorScheme.onSecondaryContainer
@@ -235,9 +239,9 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically) {
                     Text("Últimos documentos", style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold)
-                    TextButton(onClick = onAbrirDocumentos) {
+                    TextButton(onClick = { onAbrirDocumentos(FiltrosDocumentos.TODOS) }) {
                         Text("Ver todos")
-                        Icon(Icons.Outlined.ArrowForwardIos, contentDescription = null,
+                        Icon(Icons.AutoMirrored.Outlined.ArrowForwardIos, contentDescription = null,
                             modifier = Modifier.size(14.dp))
                     }
                 }
@@ -273,6 +277,8 @@ fun HomeScreen(
 @Composable
 fun DocumentosScreen(
     viewModel: DocumentoViewModel,
+    filtroSolicitado: String?,
+    alAplicar: () -> Unit,
     enLinea: Boolean = false,
     estadoConexion: String? = null,
     onNuevoDocumento: (() -> Unit)?,
@@ -284,10 +290,23 @@ fun DocumentosScreen(
     var filtroTipo by rememberSaveable { mutableStateOf(FiltrosDocumentos.TODOS) }
     var recientesPrimero by rememberSaveable { mutableStateOf(true) }
     var filtrosVisibles by rememberSaveable { mutableStateOf(false) }
+    val lista = rememberLazyListState()
+    LaunchedEffect(filtroSolicitado) {
+        if (filtroSolicitado != null) {
+            busqueda = ""
+            filtroEstado = filtroSolicitado
+            filtroTipo = FiltrosDocumentos.TODOS
+            filtrosVisibles = false
+            recientesPrimero = true
+            lista.scrollToItem(0)
+            alAplicar()
+        }
+    }
     val filtrados = FiltrosDocumentos.filtrar(documentos, busqueda, filtroTipo, filtroEstado, recientesPrimero)
 
     Scaffold { padding ->
         LazyColumn(
+            state = lista,
             modifier = Modifier.fillMaxSize().padding(padding),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -313,7 +332,7 @@ fun DocumentosScreen(
                 )
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     FilterChip(selected = filtrosVisibles, onClick = { filtrosVisibles = !filtrosVisibles },
                         label = { Text(if (filtrosVisibles) "Ocultar filtros" else "Filtrar") },
                         leadingIcon = { Icon(Icons.Outlined.FilterList, contentDescription = null, Modifier.size(18.dp)) })
@@ -321,6 +340,20 @@ fun DocumentosScreen(
                         label = { Text(if (recientesPrimero) "Recientes" else "Antiguos") })
                     Spacer(Modifier.weight(1f))
                     Text("${filtrados.size} registros", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    if (filtroEstado != FiltrosDocumentos.TODOS || filtroTipo != FiltrosDocumentos.TODOS) {
+                        TextButton(onClick = {
+                            filtroEstado = FiltrosDocumentos.TODOS
+                            filtroTipo = FiltrosDocumentos.TODOS
+                        }, modifier = Modifier.weight(1f)) {
+                            Text(listOf(filtroEstado, filtroTipo).filter { it != FiltrosDocumentos.TODOS }
+                                .joinToString(" · ") + " ×")
+                        }
+                    }
+                    ExportarInforme(filtrados, enLinea, estadoConexion)
                 }
             }
             if (filtrosVisibles) {
@@ -373,13 +406,16 @@ fun DocumentosScreen(
 }
 
 @Composable
-private fun Indicador(etiqueta: String, cantidad: Int, modifier: Modifier = Modifier) {
-    Card(modifier = modifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+private fun Indicador(etiqueta: String, cantidad: Int, modifier: Modifier, abrir: () -> Unit) {
+    Card(onClick = abrir, modifier = modifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(18.dp)) {
         Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text("$cantidad", style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-            Text(etiqueta, style = MaterialTheme.typography.labelMedium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(etiqueta, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                Icon(Icons.AutoMirrored.Outlined.ArrowForwardIos, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+            }
         }
     }
 }

@@ -1,5 +1,6 @@
 package cl.duoc.cmqsalud.viewmodel
 
+import cl.duoc.cmqsalud.data.errorInvitacion
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -226,7 +227,7 @@ class EquipoViewModel(
                 _accion.value = EstadoAccionEquipo(error = when (error) {
                     is HttpException -> when (error.code()) {
                         401 -> "La sala no pudo confirmar tu cuenta. Revisa la contraseña o consulta al administrador."
-                        403 -> mensajeDenegado
+                        403 -> error.errorInvitacion() ?: mensajeDenegado
                         404 -> "Conéctate a la versión del servidor que admite cuentas de Equipo."
                         502, 503, 530 -> "La sala de Equipo no responde. Pide al administrador verificar el servidor y su enlace."
                         429 -> "Espera un minuto antes de volver a intentar."
