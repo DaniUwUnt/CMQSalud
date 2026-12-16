@@ -42,7 +42,7 @@ Para recuperar: `DocumentoDao.observarTodos(): Flow` → Repository → `StateFl
 9. Ensayar cambiar `mínimo 3 caracteres` a `5` en ViewModel, ejecutar y comprobar. Luego revertir y hacer pruebas de nuevo.
 10. Ensayar añadir un `Text` o `Card` reutilizable en `ui/components/` sin modificar la lógica de persistencia.
 
-**Importante:** no usar IA ni material extra durante la defensa si así lo exige la evaluación. Practicar con antelación sin memorizar un guion ciego.
+**Defensa individual.** Practica cómo explicar el código con tus propias palabras. Durante la evaluación, trabaja sin ayuda externa y utiliza solo los recursos autorizados por el docente.
 
 ## Dudas críticas no confirmadas para docente/CITT
 
