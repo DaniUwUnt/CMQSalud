@@ -60,9 +60,7 @@ import cl.duoc.cmqsalud.model.RegionesComunasChile
 import cl.duoc.cmqsalud.ui.components.AdminPanelHeader
 import cl.duoc.cmqsalud.viewmodel.AccionAdmin
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import cl.duoc.cmqsalud.ui.components.FechaCmq
 
 private data class ConfirmacionAdmin(val cuenta: CuentaAdministrable, val accion: AccionAdmin)
 
@@ -205,7 +203,7 @@ fun AdministracionScreen(viewModel: AuthViewModel, onVolver: () -> Unit, onAbrir
                         } else {
                             admin.auditoria.take(10).forEach { evento ->
                                 val fecha = remember(evento.fecha) {
-                                    SimpleDateFormat("dd/MM HH:mm", Locale("es", "CL")).format(Date(evento.fecha))
+                                    FechaCmq.conHora(evento.fecha)
                                 }
                                 Text("$fecha · ${evento.descripcion}",
                                     style = MaterialTheme.typography.bodySmall)

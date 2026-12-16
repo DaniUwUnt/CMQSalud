@@ -30,8 +30,8 @@ android {
         applicationId = "cl.duoc.cmqsalud"
         minSdk = 26
         targetSdk = 35
-        versionCode = 44
-        versionName = "1.13.0-ev3"
+        versionCode = 46
+        versionName = "1.13.2-ev3"
         buildConfigField("String", "CATALOGO_BASE_URL", "\"${catalogoHttps.orEmpty()}\"")
         buildConfigField("String", "SALA_EQUIPO_URL", "\"${salaEquipoHttps}\"")
 

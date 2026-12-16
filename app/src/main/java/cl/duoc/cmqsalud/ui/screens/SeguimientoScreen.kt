@@ -1,9 +1,10 @@
 package cl.duoc.cmqsalud.ui.screens
 
+import cl.duoc.cmqsalud.ui.components.SelectorFechas
+import cl.duoc.cmqsalud.ui.components.FechaCmq
 import cl.duoc.cmqsalud.model.LecturaAvisos
 import cl.duoc.cmqsalud.ui.components.IndicadorPlazo
 import cl.duoc.cmqsalud.ui.components.diaActual
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,8 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -23,9 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DateRange
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,7 +34,6 @@ import androidx.compose.material3.SecondaryScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,13 +55,8 @@ import cl.duoc.cmqsalud.ui.components.AdminPanelHeader
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
 import cl.duoc.cmqsalud.viewmodel.DocumentoViewModel
 import kotlinx.coroutines.launch
-import java.text.DateFormat
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneOffset
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Date
 
 private enum class SeccionSeguimiento(val etiqueta: String, val vacio: String) {
     REVISAR("Por revisar", "No tienes documentos por revisar."),
@@ -137,7 +128,7 @@ fun SeguimientoScreen(
     }
 
     if (elegirFechas) {
-        ElegirFechasSeguimiento(desde, hasta, onCerrar = { elegirFechas = false }) { inicio, fin ->
+        SelectorFechas("Filtrar por fechas", desde, hasta, rango = true, onCerrar = { elegirFechas = false }) { inicio, fin ->
             actualizarPeriodo(inicio.toEpochDay() to fin.toEpochDay())
             elegirFechas = false
         }
@@ -186,10 +177,9 @@ fun SeguimientoScreen(
                 }
             }
             if (desde != null) {
-                val formato = DateTimeFormatter.ofPattern("dd/MM/yyyy")
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val rango = if (hasta == null || desde == hasta) desde.format(formato)
-                    else "${desde.format(formato)} – ${hasta.format(formato)}"
+                    val rango = if (hasta == null || desde == hasta) FechaCmq.mostrar(desde)
+                    else "${FechaCmq.mostrar(desde)} – ${FechaCmq.mostrar(hasta)}"
                     Text(rango, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                     TextButton(onClick = { actualizarPeriodo(null) }) { Text("Quitar fechas") }
                 }
@@ -335,35 +325,4 @@ private fun RegistroSeguimiento(
     else Card(Modifier.fillMaxWidth()) { contenido() }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ElegirFechasSeguimiento(
-    desde: LocalDate?, hasta: LocalDate?, onCerrar: () -> Unit, onAplicar: (LocalDate, LocalDate) -> Unit
-) {
-    val estado = rememberDateRangePickerState(
-        initialSelectedStartDateMillis = desde?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli(),
-        initialSelectedEndDateMillis = hasta?.atStartOfDay(ZoneOffset.UTC)?.toInstant()?.toEpochMilli()
-    )
-    BackHandler(onBack = onCerrar)
-    Scaffold(
-        modifier = Modifier.imePadding(),
-        topBar = { AdminPanelHeader("Filtrar por fechas", "Elige un día o un rango", onCerrar) },
-        bottomBar = {
-            Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                TextButton(onClick = onCerrar) { Text("Cancelar") }
-                Button(enabled = estado.selectedStartDateMillis != null, onClick = {
-                    estado.selectedStartDateMillis?.let { inicio ->
-                        onAplicar(diaDeCalendario(inicio), diaDeCalendario(estado.selectedEndDateMillis ?: inicio))
-                    }
-                }) { Text("Aplicar") }
-            }
-        }
-    ) { padding ->
-        DateRangePicker(estado, modifier = Modifier.fillMaxSize().padding(padding), title = null)
-    }
-}
-
-private fun diaDeCalendario(milis: Long): LocalDate = Instant.ofEpochMilli(milis).atOffset(ZoneOffset.UTC).toLocalDate()
-
-private fun fecha(timestamp: Long) = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(timestamp))
+private fun fecha(timestamp: Long) = FechaCmq.conHora(timestamp)

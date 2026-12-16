@@ -49,7 +49,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -62,6 +61,7 @@ import cl.duoc.cmqsalud.data.necesitaUnidad
 import androidx.compose.material3.Checkbox
 import cl.duoc.cmqsalud.model.ValidacionRut
 import cl.duoc.cmqsalud.model.ContrasenaRegistro
+import cl.duoc.cmqsalud.ui.components.CampoContrasena
 import cl.duoc.cmqsalud.ui.theme.CMQAzulProfundo
 import cl.duoc.cmqsalud.ui.theme.CMQTurquesa
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
@@ -128,12 +128,11 @@ fun LoginScreen(viewModel: AuthViewModel, onIrRegistro: () -> Unit, onAccesoRapi
                     tipo = KeyboardType.Email
                 )
             }
-            CampoAcceso(
+            CampoContrasena(
                 valor = clave,
                 onCambio = { clave = it; viewModel.limpiarErrores() },
                 titulo = "Contraseña",
-                error = estado.claveError,
-                contrasena = true
+                error = estado.claveError
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -281,8 +280,11 @@ fun RegistroUsuarioScreen(viewModel: AuthViewModel, configurar: Boolean, onVolve
         )
         Text("Acceso y rol", style = MaterialTheme.typography.titleMedium)
         Text(ContrasenaRegistro.REQUISITOS, style = MaterialTheme.typography.bodySmall)
-        CampoAcceso(clave, { clave = it; limpiar() }, "Contraseña *", errores["clave"], contrasena = true)
-        CampoAcceso(confirmacion, { confirmacion = it; limpiar() }, "Confirmar contraseña *", errores["confirmacion"], contrasena = true)
+        CampoContrasena(clave, { clave = it; limpiar() }, "Contraseña *", error = errores["clave"])
+        CampoContrasena(
+            confirmacion, { confirmacion = it; limpiar() }, "Confirmar contraseña *",
+            error = errores["confirmacion"], descripcion = "confirmación de contraseña"
+        )
         if (configurar) {
             Text("Configura la cuenta del administrador designado por RR. HH. para este piloto.")
         } else {
@@ -498,7 +500,6 @@ private fun CampoAcceso(
     onCambio: (String) -> Unit,
     titulo: String,
     error: String?,
-    contrasena: Boolean = false,
     tipo: KeyboardType = KeyboardType.Text,
     modifier: Modifier = Modifier
 ) {
@@ -508,8 +509,7 @@ private fun CampoAcceso(
         label = { Text(titulo) },
         modifier = modifier.fillMaxWidth(),
         singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = if (contrasena) KeyboardType.Password else tipo),
-        visualTransformation = if (contrasena) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(keyboardType = tipo),
         isError = error != null,
         supportingText = { if (error != null) TextoError(error) },
         shape = RoundedCornerShape(12.dp)

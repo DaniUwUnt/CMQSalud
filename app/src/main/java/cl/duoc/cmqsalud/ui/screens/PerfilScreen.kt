@@ -1,8 +1,12 @@
 package cl.duoc.cmqsalud.ui.screens
 
+import androidx.compose.material.icons.outlined.DarkMode
+import androidx.compose.material.icons.outlined.LightMode
+import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material.icons.outlined.ArrowDropDown
+import androidx.compose.foundation.clickable
 import cl.duoc.cmqsalud.data.remote.AccesoEquipo
-import java.text.DateFormat
-import java.util.Date
+import cl.duoc.cmqsalud.ui.components.FechaCmq
 import cl.duoc.cmqsalud.ui.theme.PreferenciasVisuales
 import cl.duoc.cmqsalud.ui.theme.Tema
 import cl.duoc.cmqsalud.ui.theme.Tamano
@@ -69,7 +73,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -81,6 +84,7 @@ import cl.duoc.cmqsalud.data.PerfilUsuarioDemo
 import cl.duoc.cmqsalud.data.RolDemo
 import cl.duoc.cmqsalud.ui.components.AppHeader
 import cl.duoc.cmqsalud.ui.components.AvatarPerfil
+import cl.duoc.cmqsalud.ui.components.CampoContrasena
 import cl.duoc.cmqsalud.viewmodel.AuthViewModel
 
 @Composable
@@ -167,11 +171,7 @@ fun PerfilScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Actívala solo en un dispositivo personal. La biometría registrada en Android podrá desbloquear tu cuenta.")
-                    OutlinedTextField(
-                        clave, { clave = it }, label = { Text("Confirma tu contraseña") },
-                        visualTransformation = PasswordVisualTransformation(), singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
-                    )
+                    CampoContrasena(clave, { clave = it }, "Confirma tu contraseña")
                 }
             },
             confirmButton = {
@@ -424,31 +424,41 @@ private fun EditarContactoDialog(
 }
 
 @Composable
-private fun AjustesApariencia() {
+internal fun AjustesApariencia() {
     val ajustes = PreferenciasVisuales.current
-    var menu by remember { mutableStateOf("") }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp)) {
-            Text("Apariencia", style = MaterialTheme.typography.titleMedium)
-            Box {
-                TextButton(onClick = { menu = "tema" }) { Text("Tema · ${ajustes.tema.titulo}") }
-                DropdownMenu(expanded = menu == "tema", onDismissRequest = { menu = "" }) {
-                    Tema.entries.forEach { tema ->
-                        DropdownMenuItem(text = { Text(tema.titulo) }, onClick = {
-                            menu = ""
-                            ajustes.guardar(tema, ajustes.tamano)
-                        })
-                    }
-                }
+    val oscuro = ajustes.tema == Tema.OSCURO
+    var menuTexto by remember { mutableStateOf(false) }
+    TarjetaPerfil {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text("Apariencia", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(bottom = 4.dp))
+            OpcionPerfil(
+                titulo = if (oscuro) "Tema oscuro" else "Tema claro",
+                icono = if (oscuro) Icons.Outlined.DarkMode else Icons.Outlined.LightMode,
+                activada = oscuro,
+                habilitada = true
+            ) { activar ->
+                ajustes.guardar(if (activar) Tema.OSCURO else Tema.CLARO, ajustes.tamano)
             }
-            Box {
-                TextButton(onClick = { menu = "texto" }) { Text("Tamaño del texto · ${ajustes.tamano.titulo}") }
-                DropdownMenu(expanded = menu == "texto", onDismissRequest = { menu = "" }) {
-                    Tamano.entries.forEach { tamano ->
-                        DropdownMenuItem(text = { Text(tamano.titulo) }, onClick = {
-                            menu = ""
-                            ajustes.guardar(ajustes.tema, tamano)
-                        })
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Row(
+                modifier = Modifier.fillMaxWidth().clickable(role = Role.Button) { menuTexto = true }.heightIn(min = 52.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Outlined.TextFields, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                Text("Tamaño del texto", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                Box {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(ajustes.tamano.titulo, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Outlined.ArrowDropDown, null, tint = MaterialTheme.colorScheme.primary)
+                    }
+                    DropdownMenu(expanded = menuTexto, onDismissRequest = { menuTexto = false }) {
+                        Tamano.entries.forEach { tamano ->
+                            DropdownMenuItem(text = { Text(tamano.titulo) }, onClick = {
+                                menuTexto = false
+                                ajustes.guardar(ajustes.tema, tamano)
+                            })
+                        }
                     }
                 }
             }
@@ -490,8 +500,7 @@ private fun HistorialAccesos(modelo: AuthViewModel, conectado: Boolean) {
                         else -> accesos.orEmpty().forEach { ingreso ->
                             Column {
                                 Text(ingreso.dispositivo, style = MaterialTheme.typography.titleSmall)
-                                Text(DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
-                                    .format(Date(ingreso.fecha)), style = MaterialTheme.typography.bodySmall)
+                                Text(FechaCmq.conHora(ingreso.fecha), style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }

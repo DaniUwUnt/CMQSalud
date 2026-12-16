@@ -40,8 +40,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
@@ -102,6 +100,7 @@ import cl.duoc.cmqsalud.model.RespuestaEquipo
 import cl.duoc.cmqsalud.notificaciones.claveChat
 import cl.duoc.cmqsalud.ui.components.AppHeader
 import cl.duoc.cmqsalud.ui.components.AvatarPerfil
+import cl.duoc.cmqsalud.ui.components.CampoContrasena
 import cl.duoc.cmqsalud.viewmodel.EquipoViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -378,11 +377,10 @@ fun EquipoScreen(viewModel: EquipoViewModel, onConfigurarServidor: () -> Unit) {
                             label = { Text("Código de invitación") }, singleLine = true)
                     }
                     if (confirmarCuenta) {
-                        OutlinedTextField(clave, { clave = it },
-                            enabled = !accion.ejecutando,
-                            label = { Text("Contraseña de tu cuenta") }, singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            visualTransformation = PasswordVisualTransformation())
+                        CampoContrasena(
+                            clave, { clave = it }, "Contraseña de tu cuenta",
+                            habilitado = !accion.ejecutando
+                        )
                     }
                     accion.error?.let {
                         Text(it, color = MaterialTheme.colorScheme.error)

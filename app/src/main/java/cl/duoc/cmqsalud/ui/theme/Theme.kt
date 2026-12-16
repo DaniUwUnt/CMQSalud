@@ -1,7 +1,6 @@
 package cl.duoc.cmqsalud.ui.theme
 
 import android.content.Context
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
@@ -45,7 +44,14 @@ private val Noche = darkColorScheme(
     outline = Color(0xFF92ADB1)
 )
 
-internal enum class Tema(val titulo: String) { SISTEMA("Sistema"), CLARO("Claro"), OSCURO("Oscuro") }
+internal enum class Tema(val codigo: Int) {
+    CLARO(1), OSCURO(2);
+
+    companion object {
+        // En 1.13.0 se guardaban 0 (sistema), 1 (claro) y 2 (oscuro).
+        fun desdePreferencia(valor: Int) = if (valor == OSCURO.codigo) OSCURO else CLARO
+    }
+}
 internal enum class Tamano(val titulo: String, val factor: Float) {
     NORMAL("Normal", 1f), GRANDE("Grande", 1.15f), EXTRA("Muy grande", 1.3f)
 }
@@ -53,7 +59,7 @@ internal enum class Tamano(val titulo: String, val factor: Float) {
 @Stable
 internal class Apariencia(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("apariencia", Context.MODE_PRIVATE)
-    var tema by mutableStateOf(Tema.entries.getOrNull(prefs.getInt("tema", 0)) ?: Tema.SISTEMA)
+    var tema by mutableStateOf(Tema.desdePreferencia(prefs.getInt("tema", 0)))
         private set
     var tamano by mutableStateOf(Tamano.entries.getOrNull(prefs.getInt("texto", 0)) ?: Tamano.NORMAL)
         private set
@@ -61,7 +67,7 @@ internal class Apariencia(context: Context) {
     fun guardar(modo: Tema, texto: Tamano) {
         tema = modo
         tamano = texto
-        prefs.edit().putInt("tema", modo.ordinal).putInt("texto", texto.ordinal).apply()
+        prefs.edit().putInt("tema", modo.codigo).putInt("texto", texto.ordinal).apply()
     }
 }
 
@@ -74,11 +80,7 @@ internal fun temaOscuro() = MaterialTheme.colorScheme.surface.luminance() < 0.35
 fun CMQSaludTheme(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val ajustes = remember(context) { Apariencia(context) }
-    val oscuro = when (ajustes.tema) {
-        Tema.SISTEMA -> isSystemInDarkTheme()
-        Tema.CLARO -> false
-        Tema.OSCURO -> true
-    }
+    val oscuro = ajustes.tema == Tema.OSCURO
     val base = LocalDensity.current
     val densidad = Density(base.density, base.fontScale * ajustes.tamano.factor)
     CompositionLocalProvider(PreferenciasVisuales provides ajustes, LocalDensity provides densidad) {

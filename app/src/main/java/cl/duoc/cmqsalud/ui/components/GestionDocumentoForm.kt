@@ -1,6 +1,5 @@
 package cl.duoc.cmqsalud.ui.components
 
-import android.app.DatePickerDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -22,7 +21,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import cl.duoc.cmqsalud.model.Documento
 import cl.duoc.cmqsalud.model.DocumentoFormUiState
@@ -36,18 +34,18 @@ internal fun CamposGestionDocumento(
     onFechaLimite: (Long?) -> Unit,
     onContrato: (Int?) -> Unit
 ) {
-    val contexto = LocalContext.current
     GestionDocumento.tituloPlazo(estado.tipo)?.let { titulo ->
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             val dia = estado.fechaLimite
-            OutlinedButton(modifier = Modifier.weight(1f), enabled = !estado.guardando, onClick = {
-                val inicial = dia?.let(LocalDate::ofEpochDay) ?: LocalDate.now()
-                DatePickerDialog(contexto, { _, anio, mes, fecha ->
-                    onFechaLimite(LocalDate.of(anio, mes + 1, fecha).toEpochDay())
-                }, inicial.year, inicial.monthValue - 1, inicial.dayOfMonth).apply {
-                    setTitle(titulo)
-                }.show()
-            }) {
+            var eligiendo by rememberSaveable { mutableStateOf(false) }
+            if (eligiendo) SelectorFechas(
+                titulo = titulo, desde = dia?.let(LocalDate::ofEpochDay) ?: LocalDate.now(),
+                onCerrar = { eligiendo = false }
+            ) { fecha, _ ->
+                onFechaLimite(fecha.toEpochDay())
+                eligiendo = false
+            }
+            OutlinedButton(modifier = Modifier.weight(1f), enabled = !estado.guardando, onClick = { eligiendo = true }) {
                 Text(dia?.let { "$titulo · ${GestionDocumento.mostrarFecha(it)}" } ?: "$titulo (opcional)")
             }
             if (dia != null) TextButton(enabled = !estado.guardando, onClick = { onFechaLimite(null) }) {
